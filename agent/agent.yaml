@@ -1,0 +1,28 @@
+agent: ts2net-agent
+version: "0.9.0"
+owner: ts2net
+git_revision: dd45caa35ace12cbf02a0804f7ffcee9d6635acf
+runtime: cli
+repository: ../ts2net
+tools:
+  - name: summary
+    command: ts2net
+    kind: python-script
+    description: "Build one network from a numeric series and return its summary"
+    side_effects: none
+    approval: none
+    timeout_class: long
+  - name: validate-config
+    command: ts2net
+    kind: python-script
+    description: "Check a pipeline YAML and report enabled graphs"
+    side_effects: none
+    approval: none
+    timeout_class: long
+  - name: run
+    command: ts2net
+    kind: python-script
+    description: "Run a pipeline YAML, or validate it when validate_only is set"
+    side_effects: local
+    approval: none
+    timeout_class: long

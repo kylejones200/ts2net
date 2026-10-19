@@ -1,0 +1,139 @@
+{
+  "agent": "ts2net-agent",
+  "version": "0.9.0",
+  "owner": "ts2net",
+  "git_revision": "dd45caa35ace12cbf02a0804f7ffcee9d6635acf",
+  "runtime": "cli",
+  "repository": "../ts2net",
+  "tools": [
+    {
+      "name": "summary",
+      "version": "0.9.0",
+      "description": "Build one visibility, recurrence, or transition network from a numeric series and return its summary. Does not write a file.",
+      "command": "ts2net",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["method", "values"],
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": ["hvg", "nvg", "recurrence", "transition"]
+          },
+          "values": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 4096,
+            "items": {"type": "number"}
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["method", "n_nodes", "n_edges", "stats"],
+        "properties": {
+          "method": {"type": "string"},
+          "n_nodes": {"type": "integer"},
+          "n_edges": {"type": "integer"},
+          "stats": {"type": "object"}
+        }
+      },
+      "side_effect_class": "READ_ONLY",
+      "approval_policy": {
+        "required": false,
+        "when_required": "never"
+      },
+      "timeout_class": "LONG",
+      "required_dependencies": ["Python", "ts2net"],
+      "classification_evidence": [
+        "inspected ts2net.api.build_network and Graph.stats; no write API"
+      ],
+      "invoke": {
+        "kind": "script",
+        "script": "tools.py"
+      }
+    },
+    {
+      "name": "validate-config",
+      "version": "0.9.0",
+      "description": "Load a pipeline YAML through PipelineConfig.from_yaml and report the dataset name and enabled graphs. Does not read the series or write results.",
+      "command": "ts2net",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path"],
+        "properties": {
+          "path": {"type": "string"}
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["dataset", "graphs", "windows", "output"],
+        "properties": {
+          "dataset": {"type": "string"},
+          "graphs": {"type": "array", "items": {"type": "string"}},
+          "windows": {"type": "object"},
+          "output": {"type": "string"}
+        }
+      },
+      "side_effect_class": "READ_ONLY",
+      "approval_policy": {
+        "required": false,
+        "when_required": "never"
+      },
+      "timeout_class": "LONG",
+      "required_dependencies": ["Python", "ts2net"],
+      "classification_evidence": [
+        "inspected PipelineConfig.from_yaml; it parses YAML and does not open the dataset"
+      ],
+      "invoke": {
+        "kind": "script",
+        "script": "tools.py"
+      }
+    },
+    {
+      "name": "run",
+      "version": "0.9.0",
+      "description": "Run a ts2net pipeline from YAML. validate_only checks the config and does not read the series or write results. Without that flag the pipeline loads the dataset and writes the configured output.",
+      "command": "ts2net",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path"],
+        "properties": {
+          "path": {"type": "string"},
+          "validate_only": {"type": "boolean"}
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "valid": {"type": "boolean"},
+          "dataset": {"type": "string"},
+          "graphs": {"type": "array", "items": {"type": "string"}},
+          "windows": {"type": "object"},
+          "output": {"type": "string"},
+          "ran": {"type": "boolean"},
+          "config": {"type": "string"}
+        }
+      },
+      "side_effect_class": "LOCAL_WRITE",
+      "approval_policy": {
+        "required": false,
+        "when_required": "never"
+      },
+      "timeout_class": "LONG",
+      "required_dependencies": ["Python", "ts2net"],
+      "classification_evidence": [
+        "inspected ts2net run: --validate-only only parses YAML; the default path writes the configured output"
+      ],
+      "invoke": {
+        "kind": "script",
+        "script": "tools.py"
+      }
+    }
+  ]
+}

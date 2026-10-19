@@ -248,6 +248,11 @@ def write_errors(errors: list, config: PipelineConfig):
         logger.info(f"Error log written to {logging_config.error_path}")
 
 
+def load_config(config_path: str) -> Dict[str, Any]:
+    """Load and validate a pipeline YAML. Returns the plain config dict."""
+    return PipelineConfig.from_yaml(config_path).to_dict()
+
+
 def main(config_path: str):
     """Main pipeline execution."""
     logger.info(f"Loading configuration from {config_path}")
