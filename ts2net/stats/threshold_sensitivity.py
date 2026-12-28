@@ -11,14 +11,8 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from ..api import NVG
+from ..core.embedding import embed
 from ..core.recurrence import RecurrenceNetwork
-
-
-def _delay_embed(x: NDArray[np.float64], m: int = 5, tau: int = 1) -> NDArray[np.float64]:
-    n = len(x) - (m - 1) * tau
-    if n < 2:
-        raise ValueError("series too short for delay embedding")
-    return np.column_stack([x[i * tau : i * tau + n] for i in range(m)])
 
 
 def _graph_stats(G: Any) -> dict[str, float]:
@@ -94,7 +88,7 @@ def threshold_sensitivity_sweep(
         elif method == "correlation":
             from ..graphs.correlation import correlation_network
 
-            emb = _delay_embed(x, m=embed_dim)
+            emb = embed(x, embed_dim, 1)
             G, _, _ = correlation_network(
                 emb, rule="threshold", threshold=float(thr), **kwargs
             )

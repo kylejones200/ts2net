@@ -19,7 +19,7 @@ import pytest
 import ts2net  # noqa: F401
 import ts2net_rs
 from ts2net.core import embed as core_embed
-from ts2net.stats.threshold_sensitivity import _delay_embed
+from ts2net.state import embed as state_embed
 
 
 def lorenz_x(n: int = 4000, dt: float = 0.01, transient: int = 1000) -> np.ndarray:
@@ -57,7 +57,7 @@ class TestDelayEmbeddingConvention:
     @pytest.mark.parametrize("m, tau", [(2, 1), (3, 1), (4, 5), (2, 10), (6, 3)])
     def test_implementations_agree(self, m, tau):
         x = sine(400)
-        np.testing.assert_array_equal(core_embed(x, m, tau), _delay_embed(x, m, tau))
+        np.testing.assert_array_equal(core_embed(x, m, tau), state_embed(x, m, tau))
 
     @pytest.mark.parametrize("m, tau", [(2, 1), (3, 4), (5, 2)])
     def test_shape_and_column_meaning(self, m, tau):

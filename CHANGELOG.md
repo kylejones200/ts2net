@@ -28,7 +28,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (2012). `forward_backward_ratio` is always 1 for the same reason and is kept
   only for compatibility.
 
+- **`RecurrenceNetwork` ignored `m`, `tau` and `metric`.** It accepted them and
+  built the 1-D Euclidean network regardless. The series is now embedded, so a
+  network with `m > 1` has `n - (m - 1) * tau` nodes and node `i` is the state
+  that begins at sample `i`. It agrees with `reconstruct().recurrence()`. Calls
+  without `m` give the same network as before, up to which of several equally
+  distant neighbours k-NN keeps.
+- **Recurrence windows ignored `rule`.** `build_windows(method="recurrence",
+  rule="epsilon")` ran k-NN. `MultiscaleGraphs` and the plotly views did the
+  same. All three also named an embedding of 3 that was never applied. The
+  default is now no embedding, which is what they did.
+- **`adaptive_recurrence_network` chose its threshold from the raw series.** It
+  now measures the embedded states in the requested metric, so the target
+  density is met.
+- **`coupling_strength(method="cross_visibility")` did not measure coupling.**
+  It reported how the end of one series meets the start of the next. It now
+  uses the published cross-visibility graph and rises from about 0.3 for
+  unrelated series to 1 for identical ones.
+- `epsilon_recurrence_optimized` dropped coincident points for non-Euclidean
+  metrics, and `knn_recurrence_optimized` could join a repeated point to
+  itself. Unweighted adjacency entries are now 1, not 2 for mutual neighbours.
+
 ### Fixed
+- `rule="radius"` was documented and always raised. It means `"epsilon"`.
+- `RecurrenceNetwork(target_density=...)` in `ts2net.core` raised `TypeError`.
+- `build_windows` turned every error into NaN and dropped misspelled options.
+  Bad options now raise, and only a window with no usable samples is NaN.
+- The experiment scripts put a developer checkout ahead of the installed
+  package, so rerunning them could test old code. They take their data path
+  from `ELEC_DATA_PATH`, `SPAIN_DATA_PATH` and `MOROCCO_DATA_PATH`, write
+  beside themselves, and run on current pandas and matplotlib.
 - **Repeated points no longer kill the interpreter.** The `kiddo` k-d tree
   panicked when more than 32 points shared a coordinate and the extension was
   built with `panic = "abort"`, so
@@ -60,7 +89,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   coupling. It keeps its behaviour and now says so.
 - `benchmarks/bench_visibility.py` times two checkouts against each other.
 
+### Removed
+- The `spain_hvg_mean_degree` validation fixture. It checked a stored output of
+  the old solver against a range that output had suggested.
+
 ### Changed
+- Recurrence networks come from one Rust kernel for all three metrics.
 - **`HVG` and `NVG` use the Rust core.** They previously ran numba and passed
   every edge through NetworkX. HVG is about 100 to 200 times faster at 100,000
   points and NVG 500 to 1,300 times faster at 10,000. See `BENCHMARKS.md`.

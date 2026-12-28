@@ -174,8 +174,8 @@ class MultiscaleGraphs:
             return RecurrenceConfig(
                 enabled=True,
                 output=self.output,
-                m=self.method_kwargs.get('m', 3),
-                rule='knn',
+                m=self.method_kwargs.get('m'),
+                rule=self.method_kwargs.get('rule', 'knn'),
                 k=self.method_kwargs.get('k', 5),
                 tau=self.method_kwargs.get('tau', 1),
                 epsilon=self.method_kwargs.get('epsilon', 0.1),

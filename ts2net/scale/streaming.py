@@ -5,6 +5,7 @@ Streaming and chunked processing for large time series.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
@@ -128,6 +129,18 @@ def iter_series_chunks(
 def _make_window_config(method: str, window: int, output: str, method_kwargs: dict):
     from ..config import HVGConfig, NVGConfig, RecurrenceConfig, TransitionConfig
 
+    kinds = {
+        "hvg": HVGConfig,
+        "nvg": NVGConfig,
+        "recurrence": RecurrenceConfig,
+        "transition": TransitionConfig,
+    }
+    if method.lower() in kinds:
+        known = {f.name for f in fields(kinds[method.lower()])}
+        unknown = sorted(set(method_kwargs) - known - {"n_workers"})
+        if unknown:
+            raise TypeError(f"{method} does not take {', '.join(unknown)}")
+
     backend = method_kwargs.get("backend", "auto")
     method = method.lower()
     if method == "hvg":
@@ -151,11 +164,17 @@ def _make_window_config(method: str, window: int, output: str, method_kwargs: di
             backend=backend,
         )
     if method == "recurrence":
+        m, tau = method_kwargs.get("m"), method_kwargs.get("tau", 1)
+        if m is not None and window - (m - 1) * tau < 2:
+            raise ValueError(
+                f"a window of {window} samples is too short to embed with "
+                f"m={m}, tau={tau}"
+            )
         return RecurrenceConfig(
             enabled=True,
             output=output,
-            m=method_kwargs.get("m", 3),
-            rule="knn",
+            m=method_kwargs.get("m"),
+            rule=method_kwargs.get("rule", "knn"),
             k=method_kwargs.get("k", 5),
             tau=method_kwargs.get("tau", 1),
             epsilon=method_kwargs.get("epsilon", 0.1),

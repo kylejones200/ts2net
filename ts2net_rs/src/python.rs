@@ -258,8 +258,39 @@ fn radius(py: Python<'_>, x: PyReadonlyArray2<f64>, eps: f64) -> PyResult<Py<PyA
 }
 
 //
-// --------- Recurrence adjacency ----------
+// --------- Recurrence ----------
 //
+
+/// Pairs of rows of `x` that recur, shaped `[m, 2]`. Give `k` or `epsilon`.
+#[pyfunction]
+#[pyo3(signature = (x, *, k=None, epsilon=None, metric="euclidean"))]
+fn recurrence_edges(
+    py: Python<'_>,
+    x: PyReadonlyArray2<f64>,
+    k: Option<usize>,
+    epsilon: Option<f64>,
+    metric: &str,
+) -> PyResult<Py<PyArray2<i64>>> {
+    let rule = match (k, epsilon) {
+        (Some(k), None) => distance::Neighbours::Nearest(k),
+        (None, Some(eps)) => distance::Neighbours::Within(eps),
+        _ => return Err(PyValueError::new_err("give exactly one of k and epsilon")),
+    };
+    if !["euclidean", "manhattan", "chebyshev"].contains(&metric) {
+        return Err(PyValueError::new_err(format!("unknown metric {metric:?}")));
+    }
+    let metric = Metric::from_name(metric);
+    let points = as_2d(x)?;
+    let pairs = py
+        .detach(|| distance::recurrence_pairs(&points, rule, metric))
+        .map_err(PyValueError::new_err)?;
+    let flat: Vec<i64> = pairs
+        .into_iter()
+        .flat_map(|(i, j)| [i as i64, j as i64])
+        .collect();
+    let edges = Array2::from_shape_vec((flat.len() / 2, 2), flat).expect("two columns per pair");
+    Ok(edges.into_pyarray(py).unbind())
+}
 
 #[pyfunction]
 fn rn_adj_epsilon(
@@ -621,6 +652,7 @@ fn ts2net_rs(m: &pyo3::Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(radius, m)?)?;
 
     m.add_function(wrap_pyfunction!(rn_adj_epsilon, m)?)?;
+    m.add_function(wrap_pyfunction!(recurrence_edges, m)?)?;
 
     m.add_function(wrap_pyfunction!(event_sync, m)?)?;
 

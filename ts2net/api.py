@@ -27,7 +27,7 @@ from ._validation import (
     validate_series,
 )
 from .core.graph import ArrayGraph, Graph
-from .core.recurrence import RecurrenceNetwork as _RN_Old
+from .core.recurrence_edges import phase_points, recurrence_edges
 from .core.transition import TransitionNetwork as _TN_Old
 from .core.visibility.edges import visibility_edges
 from .core.visibility.nvg import edge_budget, resolve_horizon, warn_truncated
@@ -46,6 +46,25 @@ __all__ = [
 from .protocols import NetworkBuilder
 
 
+def _as_output(full: ArrayGraph, output: str) -> Graph:
+    """``full`` itself, or just its counts for "degrees" and "stats"."""
+    if output == "edges":
+        return full
+    directed = full.directed
+    graph = Graph(
+        edges=[],
+        n_nodes=full.n_nodes,
+        directed=directed,
+        weighted=full.weighted,
+        _degrees=full.degree_sequence(),
+        _in_degrees=full.in_degree_sequence() if directed else None,
+        _out_degrees=full.out_degree_sequence() if directed else None,
+    )
+    if output == "stats":
+        graph._n_edges_cached = full.n_edges
+    return graph
+
+
 def _visibility_graph(
     x: NDArray[np.float64],
     edges: NDArray[np.int64],
@@ -57,22 +76,7 @@ def _visibility_graph(
     """Wrap visibility edges as a graph holding what ``output`` promises."""
     weights = None if weight_mode is None else edge_weights(x, edges, weight_mode)
     full = ArrayGraph(edges, len(x), directed=directed, weights=weights)
-    if output == "edges":
-        return full
-
-    # "degrees" and "stats" keep the counts and let the edges go.
-    graph = Graph(
-        edges=[],
-        n_nodes=len(x),
-        directed=directed,
-        weighted=weights is not None,
-        _degrees=full.degree_sequence(),
-        _in_degrees=full.in_degree_sequence() if directed else None,
-        _out_degrees=full.out_degree_sequence() if directed else None,
-    )
-    if output == "stats":
-        graph._n_edges_cached = len(edges)
-    return graph
+    return _as_output(full, output)
 
 
 class HVG(SklearnBuildMixin):
@@ -762,18 +766,21 @@ class RecurrenceNetwork(SklearnBuildMixin):
     ----------
     m : int, optional
         Embedding dimension.  ``None`` means no embedding (1-D, i.e., the
-        raw series is used as the phase-space trajectory).
+        raw series is used as the phase-space trajectory).  Otherwise the
+        network has ``n - (m - 1) * tau`` nodes, and node ``i`` is the state
+        that begins at sample ``i``.
     tau : int, default 1
         Time delay for Takens embedding.
-    rule : {"knn", "epsilon"}, default "knn"
+    rule : {"knn", "epsilon", "radius"}, default "knn"
         ``"knn"`` connects each point to its *k* nearest neighbours.
-        ``"epsilon"`` connects all pairs closer than *epsilon*.
+        ``"epsilon"``, also spelled ``"radius"``, connects all pairs at most
+        *epsilon* apart.
     k : int, default 5
         Number of nearest neighbours (``rule="knn"`` only).
     epsilon : float, default 0.1
         Recurrence threshold (``rule="epsilon"`` only).
     metric : str, default "euclidean"
-        Distance metric for phase-space proximity.
+        ``"euclidean"``, ``"manhattan"`` or ``"chebyshev"``.
     output : {"edges", "degrees", "stats"}, default "edges"
         Controls what is stored after build().
 
@@ -828,10 +835,10 @@ class RecurrenceNetwork(SklearnBuildMixin):
             self.output = "degrees"
         else:
             self.output = validate_output_mode(output, "RecurrenceNetwork")
-        # Map parameters to old implementation (uses threshold instead of epsilon)
-        # For k-NN rule, use k parameter; for epsilon rule, use threshold
-        threshold = epsilon if rule == 'epsilon' else None
-        self._impl = _RN_Old(m=m, tau=tau, rule=rule, k=k, metric=metric, threshold=threshold)
+        if m is not None and m < 1:
+            raise ValueError(f"m must be at least 1, got {m}")
+        if tau < 1:
+            raise ValueError(f"tau must be at least 1, got {tau}")
         self._graph = None
 
     def build(self, x: NDArray[np.float64]) -> "RecurrenceNetwork":
@@ -850,43 +857,16 @@ class RecurrenceNetwork(SklearnBuildMixin):
         # Validate and clean input (handles dtype contamination)
         x = validate_series(x, "RecurrenceNetwork")
 
-        G_nx, A = self._impl.fit_transform(x)
-
-        # Convert based on output mode
-        if self.output == "degrees":
-            degrees = np.array([d for _, d in G_nx.degree()])
-            n = G_nx.number_of_nodes()
-            self._graph = Graph(
-                edges=[],
-                n_nodes=n,
-                directed=False,
-                weighted=False,
-                _adjacency=None,
-                _degrees=degrees
-            )
-        elif self.output == "stats":
-            degrees = np.array([d for _, d in G_nx.degree()])
-            n = G_nx.number_of_nodes()
-            n_edges = G_nx.number_of_edges()
-            self._graph = Graph(
-                edges=[],
-                n_nodes=n,
-                directed=False,
-                weighted=False,
-                _adjacency=None,
-                _degrees=degrees
-            )
-            self._graph._n_edges_cached = n_edges
-        else:  # output == "edges"
-            edges = list(G_nx.edges())
-            self._graph = Graph(
-                edges=edges,
-                n_nodes=G_nx.number_of_nodes(),
-                directed=False,
-                weighted=False,
-                _adjacency=None
-            )
-
+        points = phase_points(x, self.m, self.tau)
+        edges = recurrence_edges(
+            points,
+            rule=self.rule,
+            k=self.k,
+            epsilon=self.epsilon,
+            metric=self.metric,
+        )
+        self._graph = _as_output(ArrayGraph(edges, len(points)), self.output)
+        self._fitted = True
         return self
 
     @property
@@ -898,7 +878,7 @@ class RecurrenceNetwork(SklearnBuildMixin):
 
     @property
     def n_nodes(self) -> int:
-        """Number of nodes (equals length of input series)."""
+        """Number of states, ``n - (m - 1) * tau`` for a series of length n."""
         self._ensure_built()
         return self._graph.n_nodes
 

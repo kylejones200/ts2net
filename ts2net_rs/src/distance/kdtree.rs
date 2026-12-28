@@ -9,6 +9,8 @@
 use ndarray::{Array2, Axis};
 use rayon::prelude::*;
 
+use super::Metric;
+
 /// Largest dimension [`knn`] and [`radius`] accept.
 ///
 /// A policy limit, not a structural one: pruning stops paying for itself well
@@ -35,6 +37,7 @@ enum Node {
 
 /// A static k-d tree over the rows of a matrix.
 pub(crate) struct Tree {
+    metric: Metric,
     dim: usize,
     /// Point coordinates in leaf order, row-major.
     coords: Vec<f64>,
@@ -46,13 +49,13 @@ pub(crate) struct Tree {
 
 impl Tree {
     /// Build over the rows of `pts`, which must all be finite.
-    pub(crate) fn new(pts: &Array2<f64>) -> Self {
+    pub(crate) fn new(pts: &Array2<f64>, metric: Metric) -> Self {
         let (n, dim) = pts.dim();
         let mut rows: Vec<usize> = (0..n).collect();
         let mut nodes = Vec::with_capacity(2 * n / LEAF + 1);
         let root = Self::split(pts, &mut rows, 0, &mut nodes);
         let coords = rows.iter().flat_map(|&r| pts.row(r).to_vec()).collect();
-        Tree { dim, coords, rows, nodes, root }
+        Tree { metric, dim, coords, rows, nodes, root }
     }
 
     fn split(
@@ -93,16 +96,40 @@ impl Tree {
         nodes.len() - 1
     }
 
+    /// Distance from a stored point to `q`, squared when Euclidean. Ordering is
+    /// all the search needs, and it saves a root per candidate.
     #[inline]
-    fn dist2(&self, slot: usize, q: &[f64]) -> f64 {
-        self.coords[slot * self.dim..(slot + 1) * self.dim]
+    fn reduced(&self, slot: usize, q: &[f64]) -> f64 {
+        let gaps = self.coords[slot * self.dim..(slot + 1) * self.dim]
             .iter()
             .zip(q)
-            .map(|(a, b)| (a - b) * (a - b))
-            .sum()
+            .map(|(a, b)| a - b);
+        match self.metric {
+            Metric::Euclidean => gaps.map(|g| g * g).sum(),
+            Metric::Manhattan => gaps.map(f64::abs).sum(),
+            Metric::Chebyshev => gaps.map(f64::abs).fold(0.0, f64::max),
+        }
     }
 
-    /// The `k` nearest rows to `q` as `(squared distance, row)`, excluding row
+    /// The least reduced distance to anything `gap` away along one axis.
+    #[inline]
+    fn reduced_gap(&self, gap: f64) -> f64 {
+        match self.metric {
+            Metric::Euclidean => gap * gap,
+            _ => gap.abs(),
+        }
+    }
+
+    /// The distance a reduced distance stands for.
+    #[inline]
+    pub(crate) fn expand(&self, reduced: f64) -> f64 {
+        match self.metric {
+            Metric::Euclidean => reduced.sqrt(),
+            _ => reduced,
+        }
+    }
+
+    /// The `k` nearest rows to `q` as `(reduced distance, row)`, excluding row
     /// `skip`. Equal distances are ordered by row, so the answer is unique.
     pub(crate) fn nearest(&self, q: &[f64], k: usize, skip: usize) -> Vec<(f64, usize)> {
         let mut best = Vec::with_capacity(k + 1);
@@ -127,7 +154,7 @@ impl Tree {
                     if row == skip {
                         continue;
                     }
-                    let cand = (self.dist2(slot, q), row);
+                    let cand = (self.reduced(slot, q), row);
                     if best.len() == k && cand >= best[k - 1] {
                         if uniform {
                             break;
@@ -144,26 +171,34 @@ impl Tree {
                 let (near, far) = if gap < 0.0 { (left, right) } else { (right, left) };
                 self.nearest_in(near, q, k, skip, best);
                 // `<=` keeps equidistant points with a smaller row reachable.
-                if best.len() < k || gap * gap <= best[k - 1].0 {
+                if best.len() < k || self.reduced_gap(gap) <= best[k - 1].0 {
                     self.nearest_in(far, q, k, skip, best);
                 }
             }
         }
     }
 
-    fn within(&self, node: usize, q: &[f64], r2: f64, skip: usize, out: &mut Vec<usize>) {
+    /// Rows other than `skip` at most `eps` from `q`, ascending.
+    pub(crate) fn within(&self, q: &[f64], eps: f64, skip: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        self.within_in(self.root, q, eps, skip, &mut out);
+        out.sort_unstable();
+        out
+    }
+
+    fn within_in(&self, node: usize, q: &[f64], eps: f64, skip: usize, out: &mut Vec<usize>) {
         match self.nodes[node] {
             Node::Leaf { lo, hi, .. } => out.extend(
                 (lo..hi)
-                    .filter(|&s| self.rows[s] != skip && self.dist2(s, q) <= r2)
+                    .filter(|&s| self.rows[s] != skip && self.expand(self.reduced(s, q)) <= eps)
                     .map(|s| self.rows[s]),
             ),
             Node::Split { axis, value, left, right } => {
                 let gap = q[axis] - value;
                 let (near, far) = if gap < 0.0 { (left, right) } else { (right, left) };
-                self.within(near, q, r2, skip, out);
-                if gap * gap <= r2 {
-                    self.within(far, q, r2, skip, out);
+                self.within_in(near, q, eps, skip, out);
+                if gap.abs() <= eps {
+                    self.within_in(far, q, eps, skip, out);
                 }
             }
         }
@@ -183,6 +218,26 @@ fn check(pts: &Array2<f64>) -> Result<(), String> {
     Ok(())
 }
 
+/// The tree over `pts` and the `k` nearest rows to each of its rows.
+#[allow(clippy::type_complexity)]
+fn nearest_rows(
+    pts: &Array2<f64>,
+    k: usize,
+    metric: Metric,
+) -> Result<(Tree, Vec<Vec<(f64, usize)>>), String> {
+    check(pts)?;
+    let n = pts.nrows();
+    if n > 0 && k >= n {
+        return Err(format!("k must be below the number of points ({n}), got {k}"));
+    }
+    let tree = Tree::new(pts, metric);
+    let found = (0..n)
+        .into_par_iter()
+        .map(|i| tree.nearest(&pts.row(i).to_vec(), k, i))
+        .collect();
+    Ok((tree, found))
+}
+
 /// `k` nearest neighbours of every row of `pts`, excluding the point itself.
 ///
 /// Returns `(indices, distances)`, both shaped `[n, k]`, nearest first with
@@ -190,22 +245,11 @@ fn check(pts: &Array2<f64>) -> Result<(), String> {
 /// points, when a coordinate is not finite, or when the column count exceeds
 /// [`MAX_KDTREE_DIM`].
 pub fn knn(pts: &Array2<f64>, k: usize) -> Result<(Array2<usize>, Array2<f64>), String> {
-    check(pts)?;
-    let n = pts.nrows();
-    if n > 0 && k >= n {
-        return Err(format!("k must be below the number of points ({n}), got {k}"));
-    }
-    if n == 0 {
-        return Ok((Array2::zeros((0, k)), Array2::zeros((0, k))));
-    }
-    let tree = Tree::new(pts);
-    let found: Vec<Vec<(f64, usize)>> = (0..n)
-        .into_par_iter()
-        .map(|i| tree.nearest(&pts.row(i).to_vec(), k, i))
-        .collect();
+    let (tree, found) = nearest_rows(pts, k, Metric::Euclidean)?;
+    let shape = (pts.nrows(), k);
     Ok((
-        Array2::from_shape_fn((n, k), |(i, t)| found[i][t].1),
-        Array2::from_shape_fn((n, k), |(i, t)| found[i][t].0.sqrt()),
+        Array2::from_shape_fn(shape, |(i, t)| found[i][t].1),
+        Array2::from_shape_fn(shape, |(i, t)| tree.expand(found[i][t].0)),
     ))
 }
 
@@ -216,19 +260,56 @@ pub fn knn(pts: &Array2<f64>, k: usize) -> Result<(Array2<usize>, Array2<f64>), 
 /// [`MAX_KDTREE_DIM`].
 pub fn radius(pts: &Array2<f64>, eps: f64) -> Result<Vec<Vec<usize>>, String> {
     check(pts)?;
-    if pts.nrows() == 0 {
-        return Ok(Vec::new());
-    }
-    let tree = Tree::new(pts);
+    let tree = Tree::new(pts, Metric::Euclidean);
     Ok((0..pts.nrows())
         .into_par_iter()
-        .map(|i| {
-            let mut out = Vec::new();
-            tree.within(tree.root, &pts.row(i).to_vec(), eps * eps, i, &mut out);
-            out.sort_unstable();
-            out
-        })
+        .map(|i| tree.within(&pts.row(i).to_vec(), eps, i))
         .collect())
+}
+
+/// Which pairs of points a recurrence network joins.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Neighbours {
+    /// Each point and its `k` nearest, in either direction.
+    Nearest(usize),
+    /// Every pair at most this far apart.
+    Within(f64),
+}
+
+/// Pairs `(i, j)`, `i < j`, of rows of `pts` that recur, sorted.
+///
+/// Errors as [`knn`] does.
+pub fn recurrence_pairs(
+    pts: &Array2<f64>,
+    rule: Neighbours,
+    metric: Metric,
+) -> Result<Vec<(usize, usize)>, String> {
+    match rule {
+        Neighbours::Nearest(k) => {
+            let (_, found) = nearest_rows(pts, k, metric)?;
+            let mut pairs: Vec<(usize, usize)> = found
+                .iter()
+                .enumerate()
+                .flat_map(|(i, near)| near.iter().map(move |&(_, j)| (i.min(j), i.max(j))))
+                .collect();
+            pairs.par_sort_unstable();
+            pairs.dedup();
+            Ok(pairs)
+        }
+        Neighbours::Within(eps) => {
+            check(pts)?;
+            let tree = Tree::new(pts, metric);
+            let rows: Vec<Vec<(usize, usize)>> = (0..pts.nrows())
+                .into_par_iter()
+                .map(|i| {
+                    let near = tree.within(&pts.row(i).to_vec(), eps, i);
+                    let later = near.partition_point(|&j| j < i);
+                    near[later..].iter().map(|&j| (i, j)).collect()
+                })
+                .collect();
+            Ok(rows.concat())
+        }
+    }
 }
 
 #[cfg(test)]

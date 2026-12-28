@@ -67,6 +67,11 @@ features and refit models trained on them if the data is quantized. Continuous
 data is unaffected. `temporal_asymmetry_index` now measures irreversibility and
 is no longer zero.
 
+`RecurrenceNetwork(m=..., tau=...)` now embeds the series. It ignored both
+before, so code that passes them gets a different network with
+`(m - 1) * tau` fewer nodes. Drop `m` to keep the old one. Pipelines with
+`m: 3`, such as `configs/morocco_zones.yaml`, are affected.
+
 No other changes to core builders are planned. Experimental modules (pipeline YAML, neural inference)
 may rename parameters; check CHANGELOG before upgrading minors.
 

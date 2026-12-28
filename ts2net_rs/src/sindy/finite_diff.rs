@@ -7,7 +7,7 @@ fn factorial(n: usize) -> f64 {
 }
 
 fn n_stencil(order: usize) -> usize {
-    2 * ((1 + 1) / 2) - 1 + order
+    1 + order
 }
 
 fn n_stencil_forward(order: usize) -> usize {

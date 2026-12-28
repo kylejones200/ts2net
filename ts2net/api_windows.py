@@ -17,6 +17,7 @@ from numpy.typing import NDArray
 from ._validation import as_channels
 from .core.backend import resolve_compute_backend, rust_available
 from .core.visibility.edges import horizon
+from .exceptions import ValidationError
 from .factory import aggregate_stats
 from .multivariate.windows import ts_to_windows
 from .scale.streaming import (
@@ -247,7 +248,9 @@ def _compute_window_stats(
         if aggregate:
             return aggregate_stats(stats, aggregate)
         return stats
-    except Exception:
+    except ValidationError:
+        # Nothing usable left in this window once missing samples are dropped.
+        # Anything else is a bad request or a bug, and should be heard.
         if aggregate:
             return float("nan")
         return _empty_stats()

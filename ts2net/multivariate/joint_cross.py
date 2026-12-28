@@ -268,7 +268,13 @@ def coupling_strength(
     -------
     metrics : dict
         Dictionary with coupling metrics:
-        - coupling_strength: Overall coupling strength (0-1)
+        - coupling_strength: for "joint_recurrence", the joint rate over the
+          rate independent series would give, so 1 means unrelated and there is
+          no upper bound. For "cross_visibility", the edges each series has
+          through itself over the edges it has through the other, at most 1,
+          reached when they are equal up to scale. This ratio is a summary
+          defined here, not one from the literature. Unrelated series score
+          around 0.3, not 0; compare with surrogates.
         - joint_recurrence_rate: Fraction of joint recurrences
         - synchronization: Degree of synchronization
         - asymmetry: Asymmetry in coupling (0 = symmetric)
@@ -326,27 +332,31 @@ def coupling_strength(
         }
     
     elif method == "cross_visibility":
-        # Build cross visibility graph
-        G, A = cross_visibility_graph(x1, x2, method="hvg")
+        from .coupling import cross_visibility
         
-        # Coupling strength: density of cross visibility
-        n1, n2 = len(x1), len(x2)
-        max_edges = n1 * n2
-        actual_edges = G.number_of_edges()
-        coupling_strength = actual_edges / max_edges if max_edges > 0 else 0.0
-        
-        # Additional metrics from cross visibility
-        # Degree distribution analysis
-        degrees_x1 = [G.degree(i) for i in range(n1)]
-        degrees_x2 = [G.degree(i) for i in range(n1, n1 + n2)]
+        across = cross_visibility(x1, x2), cross_visibility(x2, x1)
+        alone = cross_visibility(x1, x1), cross_visibility(x2, x2)
+        # An unrelated series is a poor obstacle: the further it wanders from
+        # the line of sight the more edges it lets through. So density falls
+        # with coupling, to the density a series has through itself.
+        strengths = [
+            min(1.0, own.n_edges / seen.n_edges)
+            for own, seen in zip(alone, across, strict=True)
+        ]
+        degrees = [graph.degree_sequence() for graph in across]
+        if min(d.std() for d in degrees) > 0:
+            synchronization = float(np.corrcoef(degrees)[0, 1])
+        else:
+            synchronization = 0.0
+        pairs = n * (n - 1) / 2
         
         return {
-            "coupling_strength": float(coupling_strength),
-            "cross_visibility_density": float(coupling_strength),
-            "mean_degree_x1": float(np.mean(degrees_x1)),
-            "mean_degree_x2": float(np.mean(degrees_x2)),
-            "synchronization": float(np.corrcoef(degrees_x1, degrees_x2[:n1] if n1 == n2 else [0])[0, 1]) if n1 == n2 else 0.0,
-            "asymmetry": float(abs(np.mean(degrees_x1) - np.mean(degrees_x2))),
+            "coupling_strength": float(np.mean(strengths)),
+            "cross_visibility_density": sum(g.n_edges for g in across) / (2 * pairs),
+            "mean_degree_x1": float(degrees[0].mean()),
+            "mean_degree_x2": float(degrees[1].mean()),
+            "synchronization": synchronization,
+            "asymmetry": abs(strengths[0] - strengths[1]),
         }
     
     else:

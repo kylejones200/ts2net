@@ -151,3 +151,18 @@ def test_cross_visibility_graph_is_the_seam_of_the_joined_series(rng, n1, n2):
     joined = HVG().build(np.concatenate([a, b])).edges
     assert sorted(graph.edges()) == [(i, j) for i, j in joined if i < n1 <= j]
     assert matrix.shape == (n1 + n2, n1 + n2)
+
+
+def test_cross_visibility_strength_rises_with_coupling(rng):
+    from ts2net.multivariate import coupling_strength
+
+    x, noise = rng.standard_normal((2, 800))
+    scores = [
+        coupling_strength(
+            x, c * x + np.sqrt(1 - c * c) * noise, method="cross_visibility"
+        )["coupling_strength"]
+        for c in (0.0, 0.5, 0.9, 1.0)
+    ]
+    assert scores == sorted(scores)
+    assert scores[0] < 0.5
+    assert scores[-1] == pytest.approx(1.0)

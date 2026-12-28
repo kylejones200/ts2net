@@ -3,7 +3,7 @@
 use ndarray::{s, Array1, Array2};
 use rayon::prelude::*;
 
-use crate::distance::Tree;
+use crate::distance::{Metric, Tree};
 
 /// Delay-embed `v` into `dim` columns of length `l` with lag `tau`.
 fn delay_embed(v: &Array1<f64>, dim: usize, tau: usize, l: usize) -> Array2<f64> {
@@ -25,12 +25,12 @@ fn require_finite(v: &Array1<f64>) -> Result<(), String> {
 
 /// Euclidean nearest neighbour of every row, as `(distance, index)`.
 fn nearest_neighbors(points: &Array2<f64>) -> Vec<(f64, usize)> {
-    let tree = Tree::new(points);
+    let tree = Tree::new(points, Metric::Euclidean);
     (0..points.nrows())
         .into_par_iter()
         .map(|i| {
             let near = tree.nearest(&points.row(i).to_vec(), 1, i)[0];
-            (near.0.sqrt(), near.1)
+            (tree.expand(near.0), near.1)
         })
         .collect()
 }

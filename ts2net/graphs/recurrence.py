@@ -13,6 +13,7 @@ from scipy.spatial.distance import pdist, squareform
 
 from .._validation import validate_positive_int, validate_series
 from ..api import RecurrenceNetwork
+from ..core.recurrence_edges import density_threshold, phase_points
 
 
 def _pairwise_distance_matrix(x: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -25,19 +26,6 @@ def _pairwise_distance_matrix(x: NDArray[np.float64]) -> NDArray[np.float64]:
     if points.ndim == 1:
         points = points.reshape(-1, 1)
     return squareform(pdist(points, metric="euclidean"))
-
-
-def _epsilon_for_density(D: NDArray[np.float64], target_density: float) -> float:
-    """Choose epsilon so recurrence density ≈ target_density."""
-    target_density = float(np.clip(target_density, 1e-6, 1.0))
-    n = D.shape[0]
-    upper = D[np.triu_indices(n, k=1)]
-    if len(upper) == 0:
-        return 0.1
-    # density ≈ 2m / (n(n-1))  =>  m ≈ density * n(n-1)/2
-    target_edges = target_density * n * (n - 1) / 2
-    k = int(np.clip(target_edges, 1, len(upper)))
-    return float(np.partition(upper, k - 1)[k - 1])
 
 
 def adaptive_recurrence_network(
@@ -72,8 +60,8 @@ def adaptive_recurrence_network(
     x = validate_series(x, "adaptive_recurrence_network")
     tau = validate_positive_int("tau", tau)
 
-    D = _pairwise_distance_matrix(x)
-    epsilon = _epsilon_for_density(D, target_density)
+    # Measured between the states the network joins, in the metric it uses.
+    epsilon = density_threshold(phase_points(x, m, tau), target_density, metric)
 
     builder = RecurrenceNetwork(
         m=m,
@@ -164,18 +152,11 @@ def recurrence_matrix(
     meant to answer. The two are not interchangeable.
     """
     x = validate_series(x, "recurrence_matrix")
-    if m is not None and m > 1:
-        tau = validate_positive_int("tau", tau)
-        from ..state import embed
-
-        points = embed(x, m, tau)
-    else:
-        points = x
-    D = _pairwise_distance_matrix(points)
-
+    points = phase_points(x, m, validate_positive_int("tau", tau))
     if epsilon is None:
-        epsilon = _epsilon_for_density(D, target_density)
+        epsilon = density_threshold(points, target_density)
 
+    D = _pairwise_distance_matrix(points)
     R = D <= epsilon
     np.fill_diagonal(R, False)
     return R

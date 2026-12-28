@@ -337,8 +337,8 @@ def plot_windowed_networks(
         return RecurrenceConfig(
             enabled=True,
             output="edges",
-            m=method_kwargs.get('m', 3),
-            rule='knn',
+            m=method_kwargs.get('m'),
+            rule=method_kwargs.get('rule', 'knn'),
             k=method_kwargs.get('k', 5),
             tau=method_kwargs.get('tau', 1),
             epsilon=method_kwargs.get('epsilon', 0.1),
