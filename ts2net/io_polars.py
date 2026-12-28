@@ -166,7 +166,7 @@ def load_series_from_parquet_polars(
     # Time-based bucketing if freq is specified
     if freq is not None:
         if id_col is not None:
-            # Group by id_col and time buckets using group_by_dynamic with by parameter
+            # Group by id_col and time buckets using group_by_dynamic
             df = (
                 df
                 .sort([id_col, time_col])  # Must be sorted for group_by_dynamic
@@ -175,7 +175,7 @@ def load_series_from_parquet_polars(
                     every=freq,
                     closed="left",
                     label="left",
-                    by=id_col
+                    group_by=id_col
                 )
                 .agg(
                     agg_func(pl.col(value_col)).alias(value_col)

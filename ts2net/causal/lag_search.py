@@ -50,7 +50,7 @@ def search_granger_lag(
 
     grangercausalitytests = _require_statsmodels()
     data = np.column_stack([y, x])
-    results = grangercausalitytests(data, maxlag=max_lag, verbose=False)
+    results = grangercausalitytests(data, maxlag=max_lag)
 
     scores: Dict[int, Dict[str, float]] = {}
     for lag in range(1, max_lag + 1):

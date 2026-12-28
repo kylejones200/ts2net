@@ -8,6 +8,8 @@ neural-network predictors with a permutation-based significance test.
 
 from __future__ import annotations
 
+import inspect
+import warnings
 from typing import Dict, List, Literal, Optional, Tuple, Union
 
 import networkx as nx
@@ -18,6 +20,7 @@ from ._parallel import pairwise_parallel
 
 
 def _require_statsmodels():
+    """Return ``grangercausalitytests`` as a function that never prints."""
     try:
         from statsmodels.tsa.stattools import grangercausalitytests
     except ImportError as exc:
@@ -25,7 +28,17 @@ def _require_statsmodels():
             "Linear Granger causality requires statsmodels. "
             "Install with: pip install 'ts2net[bsts]'"
         ) from exc
-    return grangercausalitytests
+    # statsmodels printed every result unless told not to, then deprecated the
+    # argument for saying so (0.14), then removed it (0.15).
+    if "verbose" not in inspect.signature(grangercausalitytests).parameters:
+        return grangercausalitytests
+
+    def quiet(data, maxlag):
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", ".*verbose", FutureWarning)
+            return grangercausalitytests(data, maxlag=maxlag, verbose=False)
+
+    return quiet
 
 
 def _build_lag_matrix(series: NDArray[np.float64], max_lag: int) -> NDArray[np.float64]:
@@ -61,7 +74,7 @@ def _linear_granger(
 
     # statsmodels tests whether the second column Granger-causes the first.
     data = np.column_stack([y, x])
-    results = grangercausalitytests(data, maxlag=max_lag, verbose=False)
+    results = grangercausalitytests(data, maxlag=max_lag)
 
     best_lag = 1
     best_p = 1.0
