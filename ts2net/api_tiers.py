@@ -53,6 +53,11 @@ EXPERIMENTAL: frozenset[str] = frozenset(
         "temporal_cnn_embeddings",
         "compare_feature_sets",
         "MultiplexGraph",
+        "window_features",
+        "WindowFeatures",
+        "multichannel_visibility",
+        "joint_recurrence",
+        "cross_visibility",
         "pc_algorithm",
         "fci_algorithm",
     }

@@ -24,6 +24,14 @@ from .joint_cross import (
     network_comparison_metrics,
 )
 
+from .coupling import (
+    JointRecurrence,
+    MultichannelVisibility,
+    cross_visibility,
+    joint_recurrence,
+    multichannel_visibility,
+)
+
 try:
     from .feature_comparison import (
         compute_network_features,
@@ -54,6 +62,12 @@ __all__ = [
     'cross_visibility_graph',
     'coupling_strength',
     'network_comparison_metrics',
+    # Series compared on a shared clock
+    'multichannel_visibility',
+    'MultichannelVisibility',
+    'joint_recurrence',
+    'JointRecurrence',
+    'cross_visibility',
 ]
 
 if HAS_FEATURE_COMPARISON:

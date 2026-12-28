@@ -11,6 +11,7 @@ from numpy.typing import NDArray
 
 from .._validation import validate_series
 from .backend import resolve_compute_backend
+from .visibility.edges import horizon
 
 _RUST_DEGREES: dict[str, Any] | None = None
 
@@ -152,6 +153,7 @@ def visibility_degree_stats(
     if method not in ("hvg", "nvg"):
         return None
 
+    limit = horizon(limit)
     backend = resolve_compute_backend(backend)
 
     if backend == "rust":

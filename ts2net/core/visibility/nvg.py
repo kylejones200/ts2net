@@ -7,11 +7,15 @@ using the natural visibility algorithm.
 
 from __future__ import annotations
 
+import warnings
 from typing import Optional, Tuple, Union
 
 import numpy as np
 import networkx as nx
 from scipy import sparse
+
+from .convert import graph_and_matrix
+from .edges import visibility_edges
 
 
 class SKMixin:
@@ -62,85 +66,84 @@ def _nvg_edges_numba(x: np.ndarray, weighted: bool = False, limit: int = -1,
         rows, cols, weights, hit_limit: Edge arrays and flag if limit was hit
     """
     n = len(x)
-    
-    # Determine allocation size with caps
-    if max_edges > 0:
-        alloc_size = min(max_edges, n * (n - 1) // 2)
-    elif limit > 0:
-        alloc_size = min(n * limit, n * (n - 1) // 2)
-    else:
-        alloc_size = n * (n - 1) // 2  # Worst case
-    
+    # Grown on demand: the worst case is n * (n - 1) / 2 and almost never met.
+    alloc_size = max(16, 4 * n)
     rows = np.zeros(alloc_size, dtype=np.int64)
     cols = np.zeros(alloc_size, dtype=np.int64)
-    if weighted:
-        weights = np.zeros(alloc_size, dtype=np.float64)
-    else:
-        weights = None
-    
     edge_count = 0
-    edges_per_node = np.zeros(n, dtype=np.int64)
     hit_limit = False
     
     for i in range(n):
-        for j in range(i + 1, n):
-            # Apply horizon limit (critical scale control)
-            if limit > 0 and (j - i) > limit:
+        end = n if limit <= 0 else min(n, i + limit + 1)
+        steepest = -np.inf
+        taken = 0
+        for j in range(i + 1, end):
+            if max_edges_per_node > 0 and taken >= max_edges_per_node:
+                break
+            # j is visible when it stands above the line of sight set by the
+            # points before it, which is the steepest slope seen so far.
+            slope = (x[j] - x[i]) / (j - i)
+            if slope <= steepest:
                 continue
-            
-            # Check per-node edge limit
-            if max_edges_per_node > 0 and edges_per_node[i] >= max_edges_per_node:
-                continue
-            
-            # Check total edge limit
             if max_edges > 0 and edge_count >= max_edges:
                 hit_limit = True
                 break
-            
-            # Check visibility
-            visible = True
-            for k in range(i + 1, j):
-                y_line = x[i] + (x[j] - x[i]) * (k - i) / (j - i)
-                if x[k] > y_line:
-                    visible = False
-                    break
-            
-            if visible:
-                if edge_count >= alloc_size:
-                    # Hit allocation limit - resize or stop
-                    if max_edges > 0:
-                        hit_limit = True
-                        break
-                    # Resize (should be rare with proper limits)
-                    new_max = alloc_size * 2
-                    new_rows = np.zeros(new_max, dtype=np.int64)
-                    new_cols = np.zeros(new_max, dtype=np.int64)
-                    new_rows[:alloc_size] = rows
-                    new_cols[:alloc_size] = cols
-                    rows, cols = new_rows, new_cols
-                    if weighted:
-                        new_weights = np.zeros(new_max, dtype=np.float64)
-                        new_weights[:alloc_size] = weights
-                        weights = new_weights
-                    alloc_size = new_max
-                
-                rows[edge_count] = i
-                cols[edge_count] = j
-                if weighted:
-                    weights[edge_count] = abs(x[i] - x[j])
-                edge_count += 1
-                edges_per_node[i] += 1
-        
+            steepest = slope
+            if edge_count == alloc_size:
+                alloc_size *= 2
+                new_rows = np.zeros(alloc_size, dtype=np.int64)
+                new_cols = np.zeros(alloc_size, dtype=np.int64)
+                new_rows[:edge_count] = rows
+                new_cols[:edge_count] = cols
+                rows, cols = new_rows, new_cols
+            rows[edge_count] = i
+            cols[edge_count] = j
+            edge_count += 1
+            taken += 1
         if hit_limit:
             break
     
-    # Trim to actual size
     rows = rows[:edge_count]
     cols = cols[:edge_count]
-    if weighted and weights is not None:
-        weights = weights[:edge_count]
-    
+    weights = np.abs(x[rows] - x[cols]).astype(np.float64) if weighted else None
     return rows, cols, weights, hit_limit
+
+
+#: Horizon applied to series longer than ``LARGE_SERIES`` when none is given.
+DEFAULT_HORIZON = 5000
+LARGE_SERIES = 10_000
+
+
+def resolve_horizon(limit: int | None, n: int) -> int | None:
+    """The horizon an NVG over ``n`` samples uses, warning when it is implied."""
+    if limit is None and n > LARGE_SERIES:
+        warnings.warn(
+            f"NVG: n={n} is large. Applying default horizon "
+            f"limit={DEFAULT_HORIZON} to prevent memory blowup. "
+            "Set limit explicitly to override.",
+            UserWarning,
+            stacklevel=3,
+        )
+        return DEFAULT_HORIZON
+    return limit
+
+
+def warn_truncated(max_edges: int | None) -> None:
+    """Say that an edge budget left the graph partial."""
+    warnings.warn(
+        f"NVG: Hit edge limit (max_edges={max_edges}). "
+        "Graph is partial. Increase the limit for the full graph.",
+        UserWarning,
+        stacklevel=3,
+    )
+
+
+def edge_budget(max_edges: int | None, max_memory_mb: float | None) -> int | None:
+    """Combine an edge cap with a memory cap, at 16 bytes per edge."""
+    if max_memory_mb is None:
+        return max_edges
+    budget = int(max_memory_mb * 1024 * 1024 / 16)
+    return budget if max_edges is None else min(max_edges, budget)
 
 
 class NVG(SKMixin):
@@ -169,14 +172,9 @@ class NVG(SKMixin):
         self.weighted = weighted
         self.sparse = sparse
         self.limit = limit
-        self.max_edges = max_edges
         self.max_edges_per_node = max_edges_per_node
         
-        # Convert memory limit to edge limit (rough estimate: 16 bytes per edge)
-        if max_memory_mb is not None:
-            estimated_max_edges = int(max_memory_mb * 1024 * 1024 / 16)
-            if self.max_edges is None or estimated_max_edges < self.max_edges:
-                self.max_edges = estimated_max_edges
+        self.max_edges = edge_budget(max_edges, max_memory_mb)
     
     def fit(self, x: np.ndarray) -> 'NVG':
         """Fit the NVG model to the input time series.
@@ -204,108 +202,16 @@ class NVG(SKMixin):
         if not hasattr(self, 'x_'):
             raise RuntimeError("Must call fit() before transform()")
             
-        n = len(self.x_)
-        
-        # Apply default horizon limit for large series (scale control)
-        # For n > 10k, default limit to 5000 to prevent memory blowup
-        effective_limit = self.limit
-        if effective_limit is None and n > 10_000:
-            effective_limit = 5000  # Default horizon for large series
-            import warnings
-            warnings.warn(
-                f"NVG: n={n} is large. Applying default horizon limit={effective_limit} "
-                f"to prevent memory blowup. Set limit explicitly to override.",
-                UserWarning
-            )
-        
-        # Use fast Numba implementation if available (builds edges, not dense matrix)
-        if HAS_NUMBA:
-            limit_val = effective_limit if effective_limit is not None else -1
-            max_edges_val = self.max_edges if self.max_edges is not None else -1
-            max_per_node = self.max_edges_per_node if self.max_edges_per_node is not None else -1
-            rows, cols, weights, hit_limit = _nvg_edges_numba(
-                self.x_, self.weighted, limit_val, max_edges_val, max_per_node
-            )
-            
-            if hit_limit:
-                import warnings
-                warnings.warn(
-                    f"NVG: Hit edge limit (max_edges={self.max_edges}, "
-                    f"max_edges_per_node={self.max_edges_per_node}). "
-                    f"Graph is partial. Increase limits for full graph.",
-                    UserWarning
-                )
-            
-            # Build NetworkX graph from edges
-            G = nx.Graph()
-            G.add_nodes_from(range(n))
-            
-            if self.weighted and weights is not None:
-                for i in range(len(rows)):
-                    G.add_edge(int(rows[i]), int(cols[i]), weight=float(weights[i]))
-            else:
-                for i in range(len(rows)):
-                    G.add_edge(int(rows[i]), int(cols[i]))
-            
-            # Build sparse matrix from edges (never dense)
-            if weights is not None:
-                A = sparse.csr_matrix((weights, (rows, cols)), shape=(n, n))
-                # Make symmetric for undirected graph
-                A = A + A.T
-            else:
-                data = np.ones(len(rows), dtype=float)
-                A = sparse.csr_matrix((data, (rows, cols)), shape=(n, n))
-                A = A + A.T
-            
-            return G, A
-        
-        # Fallback to original implementation if Numba not available
-        # Always use sparse to avoid memory blowup
-        
-        # Apply default horizon limit for large series
-        effective_limit = self.limit
-        if effective_limit is None and n > 10_000:
-            effective_limit = 5000
-            import warnings
-            warnings.warn(
-                f"NVG: n={n} is large. Applying default horizon limit={effective_limit}. "
-                f"Set limit explicitly to override.",
-                UserWarning
-            )
-        
-        G = nx.Graph()
-        G.add_nodes_from(range(n))
-        
-        rows, cols, data = [], [], []
-        
-        # Build the NVG by checking natural visibility between all pairs
-        for i in range(n):
-            for j in range(i + 1, n):
-                # Apply horizon limit (critical scale control)
-                if effective_limit is not None and (j - i) > effective_limit:
-                    continue
-                
-                # Check if there's a clear line of sight between i and j
-                visible = True
-                for k in range(i + 1, j):
-                    # Check if point k is above the line connecting i and j
-                    if self.x_[k] > self.x_[i] + (self.x_[j] - self.x_[i]) * (k - i) / (j - i):
-                        visible = False
-                        break
-                
-                if visible:
-                    G.add_edge(i, j)
-                    weight = abs(self.x_[i] - self.x_[j]) if self.weighted else 1.0
-                    rows.append(i)
-                    cols.append(j)
-                    data.append(weight)
-        
-        # Build sparse matrix (never dense)
-        A = sparse.csr_matrix((data, (rows, cols)), shape=(n, n))
-        # Make symmetric for undirected graph
-        A = A + A.T
-        
-        return G, A
+        edges, truncated = visibility_edges(
+            self.x_,
+            "nvg",
+            limit=resolve_horizon(self.limit, len(self.x_)),
+            max_edges=self.max_edges,
+            max_edges_per_node=self.max_edges_per_node,
+        )
+        if truncated:
+            warn_truncated(self.max_edges)
+        return graph_and_matrix(self.x_, edges, weighted=self.weighted)
     
     def fit_transform(self, x: np.ndarray) -> Tuple[nx.Graph, Union[sparse.csr_matrix, np.ndarray]]:
         """Fit the model to the input time series and transform it to an NVG.

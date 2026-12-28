@@ -82,8 +82,10 @@ except ImportError:
     pass
 
 # Windowed graphs API
+from .api_windows import WindowFeatures as WindowFeatures
 from .api_windows import build_windows
-__all__.append('build_windows')
+from .api_windows import window_features as window_features
+__all__.extend(['build_windows', 'window_features', 'WindowFeatures'])
 __all__.extend(['reconstruct', 'StateSpace', 'ccm', 'ccm_test'])
 
 # Multiscale graphs API

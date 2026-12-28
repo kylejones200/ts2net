@@ -151,31 +151,16 @@ def _visibility_edges(
     max_memory_mb: Optional[int],
 ) -> np.ndarray:
     """Return array of undirected candidate edges as pairs (i, j)."""
-    from ts2net.core.visibility.hvg import _hvg_edges_numba
-    from ts2net.core.visibility.nvg import _nvg_edges_numba
+    from ts2net.core.visibility.edges import visibility_edges
     
-    if kind == "hvg":
-        rows, cols, _ = _hvg_edges_numba(x, weighted=False, limit=limit if limit else -1)
-        edges = np.column_stack([rows, cols])
-        # Normalize to (i, j) where i < j for consistency
-        edges = np.sort(edges, axis=1)
-        # Remove duplicates
-        edges = np.unique(edges, axis=0)
-        return edges
-    
-    if kind == "nvg":
-        rows, cols, _, _ = _nvg_edges_numba(
-            x, 
-            weighted=False, 
-            limit=limit if limit else -1,
-            max_edges=max_edges if max_edges else -1,
-            max_edges_per_node=max_edges_per_node if max_edges_per_node else -1
+    if kind in ("hvg", "nvg"):
+        edges, _ = visibility_edges(
+            x,
+            kind,
+            limit=limit,
+            max_edges=max_edges,
+            max_edges_per_node=max_edges_per_node,
         )
-        edges = np.column_stack([rows, cols])
-        # Normalize to (i, j) where i < j for consistency
-        edges = np.sort(edges, axis=1)
-        # Remove duplicates
-        edges = np.unique(edges, axis=0)
         return edges
     
     if kind == "bounded_nvg":

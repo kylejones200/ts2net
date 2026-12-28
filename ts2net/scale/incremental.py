@@ -4,22 +4,13 @@ Incremental graph updates for streaming time series (horizon 0.6).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import NDArray
 
 from ..core.graph import Graph
-
-
-def _hvg_visible(values: list[float], i: int, j: int) -> bool:
-    """Return whether indices i and j are horizontally visible (i < j)."""
-    if i > j:
-        i, j = j, i
-    if i == j:
-        return False
-    floor = min(values[i], values[j])
-    return all(values[k] < floor for k in range(i + 1, j))
 
 
 @dataclass
@@ -39,7 +30,8 @@ class IncrementalHVG:
     Incrementally extend an HVG as new observations arrive.
 
     Appending a point at the end only creates edges involving the new index;
-    existing edges among earlier nodes are unchanged.
+    existing edges among earlier nodes are unchanged. Appending costs O(1)
+    amortized: only samples still visible from the right are kept in play.
 
     Parameters
     ----------
@@ -56,6 +48,8 @@ class IncrementalHVG:
     directed: bool = False
     _values: list[float] = field(default_factory=list)
     _edges: list[tuple] = field(default_factory=list)
+    #: Indices still visible from the right, tallest first.
+    _open: list[int] = field(default_factory=list, repr=False)
 
     @classmethod
     def from_series(
@@ -78,25 +72,35 @@ class IncrementalHVG:
         AppendResult
             New node index, edges born on this step, and totals.
         """
+        value = float(value)
+        if not math.isfinite(value):
+            raise ValueError(f"value must be finite, got {value}")
         j = len(self._values)
-        self._values.append(float(value))
-        new_edges: list[tuple] = []
+        self._values.append(value)
 
-        for i in range(j):
-            if self.limit is not None and abs(j - i) > self.limit:
+        seen: list[int] = []
+        while self._open:
+            i = self._open[-1]
+            seen.append(i)
+            if self._values[i] <= value:
+                self._open.pop()
+            if self._values[i] >= value:
+                break
+        self._open.append(j)
+
+        new_edges: list[tuple] = []
+        for i in reversed(seen):
+            if self.limit is not None and j - i > self.limit:
                 continue
-            if _hvg_visible(self._values, i, j):
-                if self.weighted:
-                    w = abs(self._values[i] - self._values[j])
-                    edge: tuple = (i, j, w)
-                else:
-                    edge = (i, j)
-                new_edges.append(edge)
-                self._edges.append(edge)
+            if self.weighted:
+                new_edges.append((i, j, abs(self._values[i] - value)))
+            else:
+                new_edges.append((i, j))
+        self._edges.extend(new_edges)
 
         return AppendResult(
             index=j,
-            value=float(value),
+            value=value,
             new_edges=new_edges,
             n_nodes=len(self._values),
             n_edges=len(self._edges),

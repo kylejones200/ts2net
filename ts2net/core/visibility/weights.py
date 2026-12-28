@@ -122,3 +122,41 @@ def recompute_weights(
         weighted_edges.append((i, j, weight))
     
     return weighted_edges
+
+
+def edge_weights(
+    x: np.ndarray, edges: np.ndarray, mode: WeightMode
+) -> np.ndarray:
+    """Weights of every edge at once; the array form of :func:`compute_weight`.
+
+    Parameters
+    ----------
+    x : array (n,)
+        Time series values.
+    edges : array (m, 2)
+        Index pairs with ``i < j``.
+    mode : str
+        Weight mode.
+
+    Returns
+    -------
+    weights : array (m,)
+    """
+    i, j = edges[:, 0], edges[:, 1]
+    if mode == "absdiff":
+        return np.abs(x[j] - x[i])
+    if mode == "time_gap":
+        return (j - i).astype(np.float64)
+    if mode == "slope":
+        return (x[j] - x[i]) / (j - i)
+    if mode == "min_clearance":
+        out = np.full(len(edges), np.inf)
+        gap = j - i > 1
+        if gap.any():
+            # reduceat over (i + 1, j) pairs: the even entries are the maxima
+            # of the samples strictly between the ends.
+            bounds = np.column_stack([i[gap] + 1, j[gap]]).ravel()
+            between = np.maximum.reduceat(x, bounds)[::2]
+            out[gap] = np.minimum(x[i[gap]], x[j[gap]]) - between
+        return out
+    raise ValueError(f"Unknown weight mode: {mode}")

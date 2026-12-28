@@ -470,3 +470,90 @@ class Graph:
     def __repr__(self) -> str:
         return f"Graph(n_nodes={self.n_nodes}, n_edges={self.n_edges}, directed={self.directed})"
 
+
+class ArrayGraph(Graph):
+    """
+    A :class:`Graph` over integer nodes stored as arrays.
+
+    Degrees, adjacency and COO output are computed from the arrays directly.
+    ``edges`` still gives the usual list of tuples, built on first access.
+    """
+
+    def __init__(
+        self,
+        edge_array: NDArray[np.int64],
+        n_nodes: int,
+        directed: bool = False,
+        weights: NDArray[np.float64] | None = None,
+    ) -> None:
+        self._edge_array = edge_array
+        self._weights = weights
+        self._edge_list: list[tuple] | None = None
+        self.n_nodes = n_nodes
+        self.directed = directed
+        self.weighted = weights is not None
+        self._adjacency = None
+        self._degrees = None
+        self._in_degrees = None
+        self._out_degrees = None
+
+    @property
+    def edges(self) -> list[tuple]:
+        """Edges as ``(i, j)`` or ``(i, j, weight)`` tuples."""
+        if self._edge_list is None:
+            columns = [self._edge_array[:, 0].tolist(), self._edge_array[:, 1].tolist()]
+            if self._weights is not None:
+                columns.append(self._weights.tolist())
+            self._edge_list = list(zip(*columns, strict=True))
+        return self._edge_list
+
+    @property
+    def n_edges(self) -> int:
+        """Number of edges."""
+        return len(self._edge_array)
+
+    def _count(self, column: int) -> NDArray[np.int64]:
+        return np.bincount(self._edge_array[:, column], minlength=self.n_nodes)
+
+    def degree_sequence(self) -> NDArray[np.int64]:
+        """Total degree; out-degree when directed."""
+        if self.directed:
+            return self.out_degree_sequence()
+        if self._degrees is None:
+            self._degrees = self._count(0) + self._count(1)
+        return self._degrees
+
+    def in_degree_sequence(self) -> NDArray[np.int64]:
+        """In-degree of a directed graph."""
+        if not self.directed:
+            raise ValueError("in_degree_sequence() only valid for directed graphs")
+        if self._in_degrees is None:
+            self._in_degrees = self._count(1)
+        return self._in_degrees
+
+    def out_degree_sequence(self) -> NDArray[np.int64]:
+        """Out-degree of a directed graph."""
+        if not self.directed:
+            raise ValueError("out_degree_sequence() only valid for directed graphs")
+        if self._out_degrees is None:
+            self._out_degrees = self._count(0)
+        return self._out_degrees
+
+    def adjacency_matrix(self, format: str = "sparse"):
+        """See :meth:`Graph.adjacency_matrix`."""
+        if self._adjacency is None:
+            from scipy import sparse as sp
+
+            rows, cols, data = self.edges_coo()
+            if data is None:
+                data = np.ones(len(rows))
+            if not self.directed:
+                rows, cols = np.concatenate([rows, cols]), np.concatenate([cols, rows])
+                data = np.concatenate([data, data])
+            shape = (self.n_nodes, self.n_nodes)
+            self._adjacency = sp.coo_matrix((data, (rows, cols)), shape=shape)
+        return super().adjacency_matrix(format=format)
+
+    def edges_coo(self) -> tuple[NDArray, NDArray, NDArray | None]:
+        """See :meth:`Graph.edges_coo`."""
+        return self._edge_array[:, 0], self._edge_array[:, 1], self._weights

@@ -12,9 +12,10 @@ from numpy.typing import NDArray
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_array, check_is_fitted
 
-from ts2net.api_windows import build_windows
+from ts2net.api_windows import WINDOW_FEATURES, build_windows, window_features
 
 _AGG_FUNCS = ("mean", "std", "min", "max")
+_BASE_STATS = ("n_nodes", "n_edges", "avg_degree", "std_degree")
 
 
 class RollingNetworkFeatureExtractor(BaseEstimator, TransformerMixin):
@@ -36,7 +37,10 @@ class RollingNetworkFeatureExtractor(BaseEstimator, TransformerMixin):
     aggregates : list of str, default ("mean", "std")
         Aggregations applied to each window-level statistic.
     features : list of str, optional
-        Window stats to include (default: core graph stats).
+        Window stats to include. Defaults to ``n_nodes``, ``n_edges``,
+        ``avg_degree`` and ``std_degree``, available for every method. For
+        ``hvg`` and ``nvg`` any of ``ts2net.api_windows.WINDOW_FEATURES`` may
+        be asked for as well, such as ``degree_entropy`` or ``avg_clustering``.
     prefix : str, optional
         Feature name prefix.
     **builder_kwargs
@@ -115,26 +119,17 @@ class RollingNetworkFeatureExtractor(BaseEstimator, TransformerMixin):
     def _stat_names(self) -> list[str]:
         if self.features is not None:
             return list(self.features)
-        return ["n_nodes", "n_edges", "avg_degree", "std_degree", "density"]
+        return list(_BASE_STATS)
 
     def _series_features(self, x: NDArray[np.float64]) -> dict[str, float]:
         x = np.asarray(x, dtype=np.float64)
         x = x[np.isfinite(x)]
-        window_stats = build_windows(
-            x,
-            window=self.window,
-            step=self.step,
-            method=self.method,
-            output="stats",
-            **self.builder_kwargs,
-        )
         stat_names = self._stat_names()
+        window_stats = self._window_stats(x, stat_names)
         prefix = self.prefix or f"{self.method}_roll_"
         out: dict[str, float] = {}
 
         for stat in stat_names:
-            if stat not in window_stats:
-                continue
             arr = np.asarray(window_stats[stat], dtype=np.float64)
             for agg in self.aggregates:
                 if agg == "mean":
@@ -147,6 +142,49 @@ class RollingNetworkFeatureExtractor(BaseEstimator, TransformerMixin):
                     val = float(np.max(arr))
                 out[f"{prefix}{stat}_{agg}"] = val
         return out
+
+    def _window_stats(
+        self, x: NDArray[np.float64], names: Sequence[str]
+    ) -> dict[str, NDArray[Any]]:
+        if set(names) <= set(_BASE_STATS):
+            return build_windows(
+                x,
+                window=self.window,
+                step=self.step,
+                method=self.method,
+                output="stats",
+                **self.builder_kwargs,
+            )
+
+        graph_names = [name for name in names if name != "n_nodes"]
+        unknown = sorted(set(graph_names) - set(WINDOW_FEATURES))
+        if unknown:
+            raise ValueError(
+                f"unknown features {unknown}; choose from "
+                f"{['n_nodes', *WINDOW_FEATURES]}"
+            )
+        unsupported = sorted(set(self.builder_kwargs) - {"limit"})
+        if self.method not in ("hvg", "nvg") or unsupported:
+            raise ValueError(
+                f"features beyond {list(_BASE_STATS)} are available for unweighted "
+                f"'hvg' and 'nvg' only, got method={self.method!r} "
+                f"with {unsupported or 'no extra options'}"
+            )
+        options = dict(self.builder_kwargs)
+        if self.method == "nvg":
+            # The horizon build_windows gives an NVG when none is asked for.
+            options.setdefault("limit", min(100, self.window))
+        found = window_features(
+            x,
+            self.window,
+            self.step,
+            method=self.method,
+            features=graph_names,
+            **options,
+        )
+        stats = {name: found[name] for name in graph_names}
+        stats["n_nodes"] = np.full(len(found), self.window)
+        return stats
 
     def _series_to_vector(self, x: NDArray[np.float64]) -> NDArray[np.float64]:
         feats = self._series_features(x)

@@ -13,6 +13,9 @@ import numpy as np
 import networkx as nx
 from scipy import sparse
 
+from .convert import graph_and_matrix
+from .edges import visibility_edges
+
 
 class SKMixin:
     """Mixin for scikit-learn compatibility."""
@@ -77,7 +80,8 @@ def _hvg_edges_numba(x: np.ndarray, weighted: bool = False, limit: int = -1):
     stack = []
     
     for j in range(n):
-        # Pop all points that are smaller than current point
+        # Pop all points that are smaller than current point. The first one
+        # that is not smaller is still visible, and blocks everything behind it.
         while len(stack) > 0 and x[stack[-1]] < x[j]:
             i = stack.pop()
             # Check limit
@@ -126,6 +130,9 @@ def _hvg_edges_numba(x: np.ndarray, weighted: bool = False, limit: int = -1):
                 if weighted:
                     weights[edge_count] = abs(x[i] - x[j])
                 edge_count += 1
+            # An equal point is hidden by j from everything after j.
+            if x[i] == x[j]:
+                stack.pop()
         
         stack.append(j)
     
@@ -192,79 +199,10 @@ class HVG(SKMixin):
         if not hasattr(self, 'x_'):
             raise RuntimeError("Must call fit() before transform()")
             
-        n = len(self.x_)
-        
-        # Use fast Numba implementation if available (builds edges, not dense matrix)
-        if HAS_NUMBA:
-            limit_val = self.limit if self.limit is not None else -1
-            rows, cols, weights = _hvg_edges_numba(self.x_, self.weighted, limit_val)
-            
-            # Build NetworkX graph from edges (directed or undirected)
-            if self.directed:
-                G = nx.DiGraph()
-            else:
-                G = nx.Graph()
-            G.add_nodes_from(range(n))
-            
-            if self.weighted and weights is not None:
-                for i in range(len(rows)):
-                    G.add_edge(int(rows[i]), int(cols[i]), weight=float(weights[i]))
-            else:
-                for i in range(len(rows)):
-                    G.add_edge(int(rows[i]), int(cols[i]))
-            
-            # Build sparse matrix from edges (never dense)
-            if weights is not None:
-                A = sparse.csr_matrix((weights, (rows, cols)), shape=(n, n))
-            else:
-                data = np.ones(len(rows), dtype=float)
-                A = sparse.csr_matrix((data, (rows, cols)), shape=(n, n))
-            
-            # Make symmetric for undirected graph
-            if not self.directed:
-                A = A + A.T
-            
-            return G, A
-        
-        # Fallback to original implementation if Numba not available
-        # Always use sparse to avoid memory blowup
-        if self.directed:
-            G = nx.DiGraph()
-        else:
-            G = nx.Graph()
-        G.add_nodes_from(range(n))
-        
-        rows, cols, data = [], [], []
-        
-        # Build the HVG by checking horizontal visibility between all pairs
-        # For directed graphs, only create edges forward in time (i → j where i < j)
-        for i in range(n):
-            for j in range(i + 1, n):
-                # Apply limit if specified
-                if self.limit is not None and (j - i) > self.limit:
-                    continue
-                
-                # Check if there's a clear line of sight between i and j
-                visible = True
-                for k in range(i + 1, j):
-                    if self.x_[k] > min(self.x_[i], self.x_[j]):
-                        visible = False
-                        break
-                
-                if visible:
-                    G.add_edge(i, j)
-                    weight = abs(self.x_[i] - self.x_[j]) if self.weighted else 1.0
-                    rows.append(i)
-                    cols.append(j)
-                    data.append(weight)
-        
-        # Build sparse matrix (never dense)
-        A = sparse.csr_matrix((data, (rows, cols)), shape=(n, n))
-        # Make symmetric for undirected graph
-        if not self.directed:
-            A = A + A.T
-        
-        return G, A
+        edges, _ = visibility_edges(self.x_, "hvg", limit=self.limit)
+        return graph_and_matrix(
+            self.x_, edges, weighted=self.weighted, directed=self.directed
+        )
     
     def fit_transform(self, x: np.ndarray) -> Tuple[nx.Graph, Union[sparse.csr_matrix, np.ndarray]]:
         """Fit the model to the input time series and transform it to an HVG.

@@ -26,14 +26,12 @@ from ._validation import (
     validate_output_mode,
     validate_series,
 )
-from .core.graph import Graph
+from .core.graph import ArrayGraph, Graph
 from .core.recurrence import RecurrenceNetwork as _RN_Old
 from .core.transition import TransitionNetwork as _TN_Old
-
-# Import existing implementations from ts2net.core
-from .core.visibility import HVG as _HVG_Old
-from .core.visibility import NVG as _NVG_Old
-from .core.visibility.weights import compute_weight
+from .core.visibility.edges import visibility_edges
+from .core.visibility.nvg import edge_budget, resolve_horizon, warn_truncated
+from .core.visibility.weights import edge_weights
 
 # Re-export for backward compatibility (tests import from ts2net.api).
 __all__ = [
@@ -46,6 +44,35 @@ __all__ = [
     "NetworkBuilder",
 ]
 from .protocols import NetworkBuilder
+
+
+def _visibility_graph(
+    x: NDArray[np.float64],
+    edges: NDArray[np.int64],
+    output: str,
+    weight_mode: str | None,
+    *,
+    directed: bool = False,
+) -> Graph:
+    """Wrap visibility edges as a graph holding what ``output`` promises."""
+    weights = None if weight_mode is None else edge_weights(x, edges, weight_mode)
+    full = ArrayGraph(edges, len(x), directed=directed, weights=weights)
+    if output == "edges":
+        return full
+
+    # "degrees" and "stats" keep the counts and let the edges go.
+    graph = Graph(
+        edges=[],
+        n_nodes=len(x),
+        directed=directed,
+        weighted=weights is not None,
+        _degrees=full.degree_sequence(),
+        _in_degrees=full.in_degree_sequence() if directed else None,
+        _out_degrees=full.out_degree_sequence() if directed else None,
+    )
+    if output == "stats":
+        graph._n_edges_cached = len(edges)
+    return graph
 
 
 class HVG(SklearnBuildMixin):
@@ -92,7 +119,7 @@ class HVG(SklearnBuildMixin):
     >>> x = np.random.randn(1000)
     >>> hvg = HVG().build(x)          # build() returns self for chaining
     >>> print(hvg.n_nodes, hvg.n_edges)
-    >>> degrees = hvg.degree_sequence
+    >>> degrees = hvg.degree_sequence()
     >>> A = hvg.adjacency_matrix()    # sparse CSR by default
     >>> G_nx = hvg.as_networkx()  # Optional
     """
@@ -142,71 +169,8 @@ class HVG(SklearnBuildMixin):
             self.output = "degrees"
         else:
             self.output = validate_output_mode(output, "HVG")
-        # For _HVG_Old, use bool weighted (it only supports absdiff)
-        # We'll recompute weights after if needed
-        self._impl = _HVG_Old(weighted=(self.weighted and self.weight_mode == "absdiff"),
-                             limit=limit, directed=directed)
         self._graph = None
         self._x = None  # Store series for weight recomputation
-
-    def _compute_degrees(self, G_nx: nx.Graph) -> tuple[NDArray, NDArray | None, NDArray | None]:
-        """Compute degree sequences (vectorized)."""
-        if self.directed:
-            out_degrees = np.array([d for _, d in G_nx.out_degree()])
-            in_degrees = np.array([d for _, d in G_nx.in_degree()])
-            return out_degrees, in_degrees, out_degrees
-        degrees = np.array([d for _, d in G_nx.degree()])
-        return degrees, None, None
-
-    def _build_degrees_graph(self, G_nx: nx.Graph, x: NDArray) -> Graph:
-        """Build graph in degrees-only mode."""
-        degrees, in_degrees, out_degrees = self._compute_degrees(G_nx)
-        return Graph(
-            edges=[],
-            n_nodes=len(x),
-            directed=self.directed,
-            weighted=self.weighted,
-            _adjacency=None,
-            _degrees=degrees,
-            _in_degrees=in_degrees,
-            _out_degrees=out_degrees
-        )
-
-    def _build_stats_graph(self, G_nx: nx.Graph, x: NDArray) -> Graph:
-        """Build graph in stats-only mode."""
-        degrees, in_degrees, out_degrees = self._compute_degrees(G_nx)
-        graph = Graph(
-            edges=[],
-            n_nodes=len(x),
-            directed=self.directed,
-            weighted=self.weighted,
-            _adjacency=None,
-            _degrees=degrees,
-            _in_degrees=in_degrees,
-            _out_degrees=out_degrees
-        )
-        graph._n_edges_cached = G_nx.number_of_edges()
-        return graph
-
-    def _build_edges_graph(self, G_nx: nx.Graph, x: NDArray) -> Graph:
-        """Build graph in full edges mode."""
-        if self.weighted and self.weight_mode:
-            # Always compute weights fresh — the underlying _HVG_Old / _NVG_Old
-            # implementations do not store edge weights reliably.
-            edges = [
-                (u, v, compute_weight(x, u, v, self.weight_mode))
-                for u, v in G_nx.edges()
-            ]
-        else:
-            edges = [(u, v) for u, v in G_nx.edges()]
-
-        return Graph(
-            edges=edges,
-            n_nodes=len(x),
-            directed=self.directed,
-            weighted=self.weighted,
-            _adjacency=None
-        )
 
     def build(self, x: NDArray[np.float64]) -> "HVG":
         """
@@ -227,22 +191,10 @@ class HVG(SklearnBuildMixin):
         x = validate_series(x, "HVG")
         self._x = x.copy()  # Store for weight recomputation
 
-        # Use old implementation
-        G_nx, A = self._impl.fit_transform(x)
-
-        # Convert to new Graph object based on output mode
-        output_handlers = {
-            "degrees": lambda: self._build_degrees_graph(G_nx, x),
-            "stats": lambda: self._build_stats_graph(G_nx, x),
-            "edges": lambda: self._build_edges_graph(G_nx, x),
-        }
-
-        handler = output_handlers.get(self.output)
-        if handler is None:
-            raise ValueError(f"Unknown output mode: {self.output}")
-
-        self._graph = handler()
-
+        edges, _ = visibility_edges(x, "hvg", limit=self.limit)
+        self._graph = _visibility_graph(
+            x, edges, self.output, self.weight_mode, directed=self.directed
+        )
         self._fitted = True
         return self
 
@@ -481,7 +433,8 @@ class NVG(SklearnBuildMixin):
 
     NVG is a superset of HVG: every HVG edge is also an NVG edge.
 
-    Complexity: O(n log n) average (sweep-line algorithm).
+    Complexity: O(n log n) expected on irregular series, O(n²) at worst on a
+    long smooth trend. Runs in parallel.
 
     Parameters
     ----------
@@ -555,12 +508,8 @@ class NVG(SklearnBuildMixin):
             self.output = "degrees"
         else:
             self.output = validate_output_mode(output, "NVG")
-        # For _NVG_Old, use bool weighted (it only supports absdiff)
-        self._impl = _NVG_Old(
-            weighted=(self.weighted and self.weight_mode == "absdiff"), limit=limit,
-            max_edges=max_edges, max_edges_per_node=max_edges_per_node,
-            max_memory_mb=max_memory_mb
-        )
+        self.max_edges = edge_budget(max_edges, max_memory_mb)
+        self.max_edges_per_node = max_edges_per_node
         self._graph = None
         self._x = None  # Store series for weight recomputation
 
@@ -583,67 +532,18 @@ class NVG(SklearnBuildMixin):
         x = validate_series(x, "NVG")
         self._x = x.copy()  # Store for weight recomputation
 
-        G_nx, A = self._impl.fit_transform(x)
-
-        output_handlers = {
-            "degrees": lambda: self._build_degrees_graph(G_nx, x),
-            "stats": lambda: self._build_stats_graph(G_nx, x),
-            "edges": lambda: self._build_edges_graph(G_nx, x),
-        }
-
-        handler = output_handlers.get(self.output)
-        if handler is None:
-            raise ValueError(f"Unknown output mode: {self.output}")
-
-        self._graph = handler()
+        edges, truncated = visibility_edges(
+            x,
+            "nvg",
+            limit=resolve_horizon(self.limit, len(x)),
+            max_edges=self.max_edges,
+            max_edges_per_node=self.max_edges_per_node,
+        )
+        if truncated:
+            warn_truncated(self.max_edges)
+        self._graph = _visibility_graph(x, edges, self.output, self.weight_mode)
         self._fitted = True
         return self
-
-    def _build_degrees_graph(self, G_nx: nx.Graph, x: NDArray) -> Graph:
-        """Build graph in degrees-only mode."""
-        degrees = np.array([d for _, d in G_nx.degree()])
-        return Graph(
-            edges=[],
-            n_nodes=len(x),
-            directed=False,
-            weighted=self.weighted,
-            _adjacency=None,
-            _degrees=degrees
-        )
-
-    def _build_stats_graph(self, G_nx: nx.Graph, x: NDArray) -> Graph:
-        """Build graph in stats-only mode."""
-        degrees = np.array([d for _, d in G_nx.degree()])
-        graph = Graph(
-            edges=[],
-            n_nodes=len(x),
-            directed=False,
-            weighted=self.weighted,
-            _adjacency=None,
-            _degrees=degrees
-        )
-        graph._n_edges_cached = G_nx.number_of_edges()
-        return graph
-
-    def _build_edges_graph(self, G_nx: nx.Graph, x: NDArray) -> Graph:
-        """Build graph in full edges mode."""
-        if self.weighted and self.weight_mode:
-            # Always compute weights fresh — the underlying _HVG_Old / _NVG_Old
-            # implementations do not store edge weights reliably.
-            edges = [
-                (u, v, compute_weight(x, u, v, self.weight_mode))
-                for u, v in G_nx.edges()
-            ]
-        else:
-            edges = [(u, v) for u, v in G_nx.edges()]
-
-        return Graph(
-            edges=edges,
-            n_nodes=len(x),
-            directed=False,
-            weighted=self.weighted,
-            _adjacency=None
-        )
 
     @property
     def edges(self):
@@ -768,18 +668,12 @@ class NVG(SklearnBuildMixin):
 
         # Create metric function
         def metric_fn(ts):
-            # Get parameters from implementation, with safe defaults
-            max_edges = getattr(self._impl, 'max_edges', None)
-            max_edges_per_node = getattr(self._impl, 'max_edges_per_node', None)
-            max_memory_mb = getattr(self._impl, 'max_memory_mb', None)
-
             nvg_temp = NVG(
                 weighted=self.weighted,
                 weight_mode=self.weight_mode,
                 limit=self.limit,
-                max_edges=max_edges,
-                max_edges_per_node=max_edges_per_node,
-                max_memory_mb=max_memory_mb,
+                max_edges=self.max_edges,
+                max_edges_per_node=self.max_edges_per_node,
                 output=self.output
             )
             nvg_temp.build(ts)

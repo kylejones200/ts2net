@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Collection
-from typing import Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
 import numpy as np
 from numpy.typing import NDArray
@@ -173,3 +173,19 @@ def _warn_degenerate_series(x: NDArray[np.float64], builder_name: str) -> None:
 
 # Backward-compatible alias used by existing tests and internal code.
 _validate_and_clean_series = validate_series
+
+
+def as_channels(x: Any) -> tuple[NDArray[np.float64], tuple[str, ...]]:
+    """Samples by channel, and channel names, from any array or table."""
+    names = getattr(x, "column_names", None)  # Arrow
+    if names is None:
+        names = getattr(x, "columns", None)  # pandas, polars
+    data = np.asarray(x, dtype=np.float64)
+    if data.ndim == 1:
+        name = getattr(x, "name", None)
+        return data[:, None], (str(name) if name else "x",)
+    if data.ndim != 2:
+        raise ValueError(f"x must be 1-D or 2-D, got shape {data.shape}")
+    if names is None:
+        names = [f"x{i}" for i in range(data.shape[1])]
+    return data, tuple(str(name) for name in names)

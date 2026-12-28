@@ -19,6 +19,7 @@ from scipy import sparse
 from scipy.sparse import csr_matrix
 
 from ..core.graph import Graph
+from ..core.visibility.edges import visibility_edges
 from ..core.visibility.weights import compute_weight, WeightMode
 
 
@@ -132,7 +133,12 @@ def cross_visibility_graph(
     
     A cross visibility graph connects points from different series if they
     are visible to each other. Visibility is determined by the visibility
-    criterion applied across series boundaries.
+    criterion applied across series boundaries: ``x2`` is placed after ``x1``,
+    and an edge joins two samples that see each other over the seam.
+    
+    This describes how the end of one series meets the start of the next. It
+    does not compare the two at the same time, so it is not a measure of
+    coupling; :func:`ts2net.multivariate.cross_visibility` is.
     
     Parameters
     ----------
@@ -189,30 +195,22 @@ def cross_visibility_graph(
     # Add nodes: 0..n1-1 for x1, n1..n1+n2-1 for x2
     G.add_nodes_from(range(n_total))
     
-    # Build cross visibility edges
-    visibility_checkers = {
-        "hvg": _cross_hvg_visible,
-        "nvg": _cross_nvg_visible,
-    }
-    
-    checker = visibility_checkers.get(method)
-    if checker is None:
+    if method not in ("hvg", "nvg"):
         raise ValueError(f"Unknown method: {method}. Use 'hvg' or 'nvg'")
     
+    # The edges that cross the seam of the visibility graph of x1 followed by x2.
+    joined = np.concatenate([np.asarray(x1, float), np.asarray(x2, float)])
+    crossing, _ = visibility_edges(joined, method)
+    crossing = crossing[(crossing[:, 0] < n1) & (crossing[:, 1] >= n1)]
+    
     edges = []
-    for i in range(n1):
-        for j in range(n1, n_total):
-            j_idx = j - n1
-            
-            if limit is not None and abs(i - j_idx) > limit:
-                continue
-            
-            if checker(x1, x2, i, j_idx):
-                if is_weighted:
-                    weight = _compute_cross_weight(x1, x2, i, j_idx, w_mode)
-                    edges.append((i, j, weight))
-                else:
-                    edges.append((i, j))
+    for i, j in crossing.tolist():
+        if limit is not None and abs(i - (j - n1)) > limit:
+            continue
+        if is_weighted:
+            edges.append((i, j, _compute_cross_weight(x1, x2, i, j - n1, w_mode)))
+        else:
+            edges.append((i, j))
     
     # Add edges to graph
     if is_weighted:
@@ -241,49 +239,6 @@ def _compute_cross_weight(
     }
     func = weight_functions.get(w_mode, weight_functions["absdiff"])
     return float(func())
-
-
-def _cross_hvg_visible(
-    x1: NDArray[np.float64],
-    x2: NDArray[np.float64],
-    i: int,
-    j: int
-) -> bool:
-    """Check if point i in x1 and point j in x2 are horizontally visible."""
-    threshold = min(x1[i], x2[j])
-    return (np.all(x1[i + 1:] < threshold) and np.all(x2[:j] < threshold))
-
-
-def _cross_nvg_visible(
-    x1: NDArray[np.float64],
-    x2: NDArray[np.float64],
-    i: int,
-    j: int
-) -> bool:
-    """Check if point i in x1 and point j in x2 are naturally visible."""
-    # For natural visibility, the line from (i, x1[i]) to (j, x2[j])
-    # should not intersect intermediate points
-    
-    # Map to a common coordinate system
-    # Use indices as x-coordinates, values as y-coordinates
-    x_i, y_i = i, x1[i]
-    x_j, y_j = len(x1) + j, x2[j]  # x2 starts after x1
-    
-    # Check intermediate points in x1 (after i)
-    for k in range(i + 1, len(x1)):
-        x_k, y_k = k, x1[k]
-        line_y = y_i + (y_j - y_i) * (x_k - x_i) / (x_j - x_i)
-        if y_k > line_y:
-            return False
-    
-    # Check intermediate points in x2 (before j)
-    for k in range(j):
-        x_k, y_k = len(x1) + k, x2[k]
-        line_y = y_i + (y_j - y_i) * (x_k - x_i) / (x_j - x_i)
-        if y_k > line_y:
-            return False
-    
-    return True
 
 
 def coupling_strength(

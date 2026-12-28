@@ -20,7 +20,20 @@ from ts2net._validation import validate_series
 
 @dataclass
 class VisibilityAsymmetryResult:
-    """Directed visibility graph asymmetry metrics."""
+    """
+    Directed visibility graph asymmetry metrics.
+
+    ``temporal_asymmetry_index`` is the one to read for time-irreversibility:
+    the Jensen-Shannon divergence, in nats, between the in-degree and
+    out-degree distributions. It is 0 for a series that cannot be told from its
+    own reverse and at most ln 2.
+
+    ``irreversibility_score`` is the mean of ``|in - out| / (in + out)`` over
+    nodes. It describes how lopsided single nodes are and is well above 0 for
+    reversible series too. Reversing the series leaves it unchanged, so
+    ``forward_backward_ratio``, its ratio between the two directions, is always
+    1 and is kept only for compatibility.
+    """
 
     irreversibility_score: float
     temporal_asymmetry_index: float
@@ -39,7 +52,6 @@ class VisibilityAsymmetryResult:
             f"Directed visibility analysis ({self.method})",
             f"Irreversibility score: {self.irreversibility_score:.4f}",
             f"Temporal asymmetry index: {self.temporal_asymmetry_index:.4f}",
-            f"Forward/backward ratio: {self.forward_backward_ratio:.4f}",
             f"Nodes: {self.stats.get('n_nodes', 0)}, "
             f"edges: {self.stats.get('n_edges', 0)}",
         ]
@@ -68,7 +80,7 @@ def directed_visibility_analysis(
     limit : int, optional
         Maximum temporal distance between connected nodes.
     compare_reversed : bool, default True
-        When True, compute temporal asymmetry vs the time-reversed series.
+        When True, compute ``temporal_asymmetry_index``; otherwise it is 0.
 
     Returns
     -------
@@ -85,8 +97,9 @@ def directed_visibility_analysis(
 
     References
     ----------
-    Lacasa et al. (2008). From time series to complex networks: The visibility
-    graph. *PNAS*, 105(13), 4972–4975.
+    Lacasa, L., Nuñez, A., Roldán, É., Parrondo, J. M. R., & Luque, B. (2012).
+    Time series irreversibility: a visibility graph approach. *European Physical
+    Journal B*, 85, 217. https://doi.org/10.1140/epjb/e2012-20809-8
     """
     x = validate_series(x, "directed_visibility_analysis", warn_degenerate=False)
     hvg = HVG(directed=True, weighted=weighted, limit=limit)
@@ -98,23 +111,20 @@ def directed_visibility_analysis(
     node_asym = _node_asymmetry(in_deg, out_deg)
     irrev = float(stats.get("irreversibility_score", 0.0))
 
+    # Reversing a series reverses every edge, which swaps in-degree and
+    # out-degree. Comparing the two distributions compares the series with its
+    # reverse, without building the second graph.
     asym_index = 0.0
-    fb_ratio = 1.0
     if compare_reversed and len(x) > 2:
-        rev = directed_visibility_analysis(
-            x[::-1].copy(),
-            weighted=weighted,
-            limit=limit,
-            compare_reversed=False,
+        asym_index = _degree_divergence(
+            hvg.in_degree_sequence(), hvg.out_degree_sequence()
         )
-        asym_index = irrev - rev.irreversibility_score
-        fb_ratio = irrev / (rev.irreversibility_score + 1e-12)
 
     graph = hvg.as_networkx()
     return VisibilityAsymmetryResult(
         irreversibility_score=irrev,
-        temporal_asymmetry_index=float(asym_index),
-        forward_backward_ratio=float(fb_ratio),
+        temporal_asymmetry_index=asym_index,
+        forward_backward_ratio=1.0,
         graph=graph,
         in_degrees=in_deg,
         out_degrees=out_deg,
@@ -194,3 +204,17 @@ def _node_asymmetry(
     mask = total > 0
     asym[mask] = np.abs(in_deg[mask] - out_deg[mask]) / total[mask]
     return asym
+
+
+def _degree_divergence(a: NDArray[np.int64], b: NDArray[np.int64]) -> float:
+    """Jensen-Shannon divergence, in nats, between two degree distributions."""
+    size = int(max(a.max(), b.max())) + 1
+    p = np.bincount(a, minlength=size) / len(a)
+    q = np.bincount(b, minlength=size) / len(b)
+    middle = (p + q) / 2
+
+    def relative_entropy(r: NDArray[np.float64]) -> float:
+        seen = r > 0
+        return float(np.sum(r[seen] * np.log(r[seen] / middle[seen])))
+
+    return max(0.0, (relative_entropy(p) + relative_entropy(q)) / 2)
