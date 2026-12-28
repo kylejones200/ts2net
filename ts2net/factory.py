@@ -65,7 +65,7 @@ def create_transition_builder(config: TransitionConfig) -> TransitionNetwork:
     return TransitionNetwork(
         symbolizer=config.symbolizer,
         order=config.order,
-        n_states=config.n_states,
+        bins=5 if config.n_states is None else config.n_states,
         output=config.output
     )
 

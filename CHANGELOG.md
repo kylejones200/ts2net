@@ -49,7 +49,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   metrics, and `knn_recurrence_optimized` could join a repeated point to
   itself. Unweighted adjacency entries are now 1, not 2 for mutual neighbours.
 
+- **`TransitionNetwork` returned zero for every degree** when `output` was
+  `"degrees"` or `"stats"`, and ignored `delay`. `symbolizer="equal_freq"` ran
+  equal-width bins and now uses quantiles. `"kmeans"` did the same and is now
+  rejected.
+
 ### Fixed
+- `create_graph_builder("transition", ...)` always raised `TypeError`.
+- `n_edges` was 0 for every builder with `output="degrees"`.
 - `rule="radius"` was documented and always raised. It means `"epsilon"`.
 - `RecurrenceNetwork(target_density=...)` in `ts2net.core` raised `TypeError`.
 - `build_windows` turned every error into NaN and dropped misspelled options.
@@ -57,7 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The experiment scripts put a developer checkout ahead of the installed
   package, so rerunning them could test old code. They take their data path
   from `ELEC_DATA_PATH`, `SPAIN_DATA_PATH` and `MOROCCO_DATA_PATH`, write
-  beside themselves, and run on current pandas and matplotlib.
+  beside themselves, run on current pandas and matplotlib, and stop on a
+  failure instead of recording zeros. The ELEC figure drew random numbers in its
+  sample panel and now draws real series. ELEC is rerun on a December 2026 download.
 - **Repeated points no longer kill the interpreter.** The `kiddo` k-d tree
   panicked when more than 32 points shared a coordinate and the extension was
   built with `panic = "abort"`, so

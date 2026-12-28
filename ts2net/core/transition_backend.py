@@ -11,23 +11,8 @@ from numpy.typing import NDArray
 
 from .._validation import validate_series
 from .backend import resolve_compute_backend
+from .transition import ordinal_patterns
 from .visibility_backend import stats_from_degree_sequences
-
-
-def _ordinal_pattern_indices(x: NDArray[np.float64], order: int) -> NDArray[np.int64]:
-    n = len(x)
-    patterns: list[tuple[int, ...]] = []
-    for i in range(n - order + 1):
-        subseq = x[i : i + order]
-        patterns.append(tuple(np.argsort(subseq)))
-
-    unique_patterns = list(dict.fromkeys(patterns))
-    pattern_to_idx = {pattern: idx for idx, pattern in enumerate(unique_patterns)}
-    return np.array([pattern_to_idx[pattern] for pattern in patterns], dtype=np.int64)
-
-
-def _digitize_ordinal(x: NDArray[np.float64], order: int) -> NDArray[np.int64]:
-    return _ordinal_pattern_indices(x, order)
 
 
 def _transition_counts(
@@ -77,6 +62,7 @@ def transition_degree_stats(
     *,
     symbolizer: str = "ordinal",
     order: int = 3,
+    delay: int = 1,
     backend: str = "auto",
 ) -> dict[str, float] | None:
     """
@@ -92,7 +78,7 @@ def transition_degree_stats(
     if symbolizer.lower() != "ordinal":
         return None
 
-    digitized = _digitize_ordinal(x, order)
+    digitized = ordinal_patterns(x, order, delay)
     n_nodes, n_edges, total, in_d, out_d = _transition_counts(digitized, order)
     if n_nodes == 0:
         return {

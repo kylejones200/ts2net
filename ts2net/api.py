@@ -46,7 +46,7 @@ __all__ = [
 from .protocols import NetworkBuilder
 
 
-def _as_output(full: ArrayGraph, output: str) -> Graph:
+def _as_output(full: Graph, output: str) -> Graph:
     """``full`` itself, or just its counts for "degrees" and "stats"."""
     if output == "edges":
         return full
@@ -60,8 +60,7 @@ def _as_output(full: ArrayGraph, output: str) -> Graph:
         _in_degrees=full.in_degree_sequence() if directed else None,
         _out_degrees=full.out_degree_sequence() if directed else None,
     )
-    if output == "stats":
-        graph._n_edges_cached = full.n_edges
+    graph._n_edges_cached = full.n_edges
     return graph
 
 
@@ -1060,41 +1059,14 @@ class TransitionNetwork(SklearnBuildMixin):
 
         G_nx, A = self._impl.fit_transform(x)
 
-        # Convert based on output mode
-        if self.output == "degrees":
-            degrees = np.array([d for _, d in G_nx.degree()])
-            n = G_nx.number_of_nodes()
-            self._graph = Graph(
-                edges=[],
-                n_nodes=n,
-                directed=True,  # Transition networks are directed
-                weighted=False,
-                _adjacency=None,
-                _degrees=degrees
-            )
-        elif self.output == "stats":
-            degrees = np.array([d for _, d in G_nx.degree()])
-            n = G_nx.number_of_nodes()
-            n_edges = G_nx.number_of_edges()
-            self._graph = Graph(
-                edges=[],
-                n_nodes=n,
-                directed=True,
-                weighted=False,
-                _adjacency=None,
-                _degrees=degrees
-            )
-            self._graph._n_edges_cached = n_edges
-        else:  # output == "edges"
-            edges = list(G_nx.edges())
-            self._graph = Graph(
-                edges=edges,
-                n_nodes=G_nx.number_of_nodes(),
-                directed=True,
-                weighted=False,
-                _adjacency=None
-            )
-
+        full = Graph(
+            edges=list(G_nx.edges()),
+            n_nodes=G_nx.number_of_nodes(),
+            directed=True,
+            weighted=False,
+        )
+        self._graph = _as_output(full, self.output)
+        self._fitted = True
         return self
 
     @property

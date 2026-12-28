@@ -81,7 +81,7 @@ def sax_transition_network(
     Build a transition network on SAX symbols.
 
     Uses equal-width transitions between consecutive SAX words mapped to
-    ordinal symbols, via ``TransitionNetwork(symbolizer='equal_freq')`` on
+    ordinal symbols, via ``TransitionNetwork(symbolizer="equal_width")`` on
     the SAX symbol sequence.
 
     Returns
@@ -91,7 +91,7 @@ def sax_transition_network(
     """
     symbols = sax_symbolize(x, n_bins=n_bins, word_size=word_size).astype(np.float64)
     builder = TransitionNetwork(
-        symbolizer="equal_freq",
+        symbolizer="equal_width",
         order=1,
         bins=n_bins,
         output=output,

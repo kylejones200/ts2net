@@ -10,6 +10,26 @@ import numpy as np
 from scipy.sparse import csr_matrix
 
 
+def ordinal_patterns(x: np.ndarray, order: int, delay: int = 1) -> np.ndarray:
+    """
+    The ordinal pattern starting at each sample, as an integer label.
+
+    A pattern is the order of ``x[i], x[i + delay], ...`` over ``order``
+    samples, equal values keeping their order in time. Labels number the
+    patterns as they first appear.
+    """
+    states = len(x) - (order - 1) * delay
+    if states < 1:
+        return np.empty(0, dtype=np.int64)
+    windows = x[np.arange(states)[:, None] + np.arange(order) * delay]
+    ranked = np.argsort(windows, axis=1, kind="stable")
+    labels: dict[tuple[int, ...], int] = {}
+    return np.array(
+        [labels.setdefault(tuple(row), len(labels)) for row in ranked.tolist()],
+        dtype=np.int64,
+    )
+
+
 @dataclass
 class TransitionNetwork:
     """A class representing a transition network.
@@ -41,6 +61,10 @@ class TransitionNetwork:
             raise ValueError("Number of bins must be at least 2")
         if self.order < 1:
             raise ValueError("Order must be at least 1")
+        if self.delay is not None and self.delay < 1:
+            raise ValueError("Delay must be at least 1")
+        if self.tie_rule != "stable":
+            raise ValueError(f"tie_rule must be 'stable', got {self.tie_rule!r}")
     
     def _digitize(self, X: np.ndarray) -> np.ndarray:
         """Convert time series to symbolic representation.
@@ -58,12 +82,16 @@ class TransitionNetwork:
         if self.symbolizer == "ordinal":
             # Use ordinal pattern encoding
             return self._ordinal_patterns(X)
+        if self.symbolizer == "equal_width":
+            edges = np.linspace(X.min(), X.max(), self.n_bins + 1)[1:-1]
+        elif self.symbolizer == "equal_freq":
+            edges = np.quantile(X, np.linspace(0, 1, self.n_bins + 1)[1:-1])
         else:
-            # Use equal-width binning (default)
-            return np.digitize(
-                X, 
-                bins=np.linspace(X.min(), X.max(), self.n_bins + 1)[1:-1]
+            raise ValueError(
+                f"Unknown symbolizer: {self.symbolizer}. "
+                "Use 'ordinal', 'equal_width' or 'equal_freq'"
             )
+        return np.digitize(X, bins=edges)
     
     def _ordinal_patterns(self, X: np.ndarray) -> np.ndarray:
         """Convert time series to ordinal patterns.
@@ -74,21 +102,7 @@ class TransitionNetwork:
         Returns:
             np.ndarray: Ordinal pattern indices
         """
-        n = len(X)
-        patterns = []
-        
-        for i in range(n - self.order + 1):
-            # Get subsequence
-            subseq = X[i:i + self.order]
-            # Get ordinal pattern (rank order)
-            pattern = tuple(np.argsort(subseq))
-            patterns.append(pattern)
-            
-        # Convert patterns to unique indices
-        unique_patterns = list(set(patterns))
-        pattern_to_idx = {pattern: idx for idx, pattern in enumerate(unique_patterns)}
-        
-        return np.array([pattern_to_idx[pattern] for pattern in patterns])
+        return ordinal_patterns(X, self.order, 1 if self.delay is None else self.delay)
     
     def _create_sequences(self, X: np.ndarray) -> np.ndarray:
         """Create sequences of specified order.

@@ -141,7 +141,7 @@ class TransitionConfig:
         if self.output not in valid_output:
             raise ValueError(f"output must be one of {valid_output}, got {self.output}")
         
-        valid_symbolizer = {"ordinal", "equal_width", "equal_freq", "kmeans"}
+        valid_symbolizer = {"ordinal", "equal_width", "equal_freq"}
         if self.symbolizer not in valid_symbolizer:
             raise ValueError(f"symbolizer must be one of {valid_symbolizer}, got {self.symbolizer}")
         
