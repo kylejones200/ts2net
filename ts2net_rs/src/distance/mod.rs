@@ -10,5 +10,6 @@ mod metrics;
 
 pub use dtw::{cdist_dtw, cdist_dtw_rectangular, dtw_pair};
 pub use event_sync::{event_sync, EventSync};
+pub(crate) use kdtree::Tree;
 pub use kdtree::{knn, radius, MAX_KDTREE_DIM};
 pub use metrics::{pair_dist, pearson, Metric};

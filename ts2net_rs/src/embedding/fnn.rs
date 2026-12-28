@@ -1,6 +1,9 @@
 //! Embedding-dimension selection from a scalar series.
 
 use ndarray::{s, Array1, Array2};
+use rayon::prelude::*;
+
+use crate::distance::Tree;
 
 /// Delay-embed `v` into `dim` columns of length `l` with lag `tau`.
 fn delay_embed(v: &Array1<f64>, dim: usize, tau: usize, l: usize) -> Array2<f64> {
@@ -12,26 +15,24 @@ fn delay_embed(v: &Array1<f64>, dim: usize, tau: usize, l: usize) -> Array2<f64>
     out
 }
 
-/// Euclidean nearest neighbour of row `i`, as `(distance, index)`.
-fn nearest_neighbor(points: &Array2<f64>, i: usize) -> (f64, usize) {
-    let l = points.nrows();
-    let ai = points.row(i);
-    let mut best = (f64::INFINITY, 0usize);
-    for j in 0..l {
-        if i == j {
-            continue;
-        }
-        let d: f64 = ai
-            .iter()
-            .zip(points.row(j).iter())
-            .map(|(p, q)| (p - q) * (p - q))
-            .sum::<f64>()
-            .sqrt();
-        if d < best.0 {
-            best = (d, j);
-        }
+fn require_finite(v: &Array1<f64>) -> Result<(), String> {
+    if v.iter().all(|x| x.is_finite()) {
+        Ok(())
+    } else {
+        Err("series must be finite; drop or fill missing values first".to_string())
     }
-    best
+}
+
+/// Euclidean nearest neighbour of every row, as `(distance, index)`.
+fn nearest_neighbors(points: &Array2<f64>) -> Vec<(f64, usize)> {
+    let tree = Tree::new(points);
+    (0..points.nrows())
+        .into_par_iter()
+        .map(|i| {
+            let near = tree.nearest(&points.row(i).to_vec(), 1, i)[0];
+            (near.0.sqrt(), near.1)
+        })
+        .collect()
 }
 
 /// False-nearest-neighbour fraction for embedding dimensions `1..m_max`.
@@ -50,6 +51,7 @@ pub fn false_nearest_neighbors(
     if m_max < 2 {
         return Err("m_max >= 2".to_string());
     }
+    require_finite(v)?;
     let mut out = Vec::<f64>::with_capacity(m_max - 1);
     for m in 1..m_max {
         // `n - m * tau` underflows once the embedding outruns the series.
@@ -63,8 +65,9 @@ pub fn false_nearest_neighbors(
         let xm = delay_embed(v, m, tau, l);
         let xp = delay_embed(v, m + 1, tau, l);
         let mut fnn = 0.0;
+        let nearest = nearest_neighbors(&xm);
         for i in 0..l {
-            let best = nearest_neighbor(&xm, i);
+            let best = nearest[i];
             let j = best.1;
             let num = (xp[[i, m]] - xp[[j, m]]).abs();
             if best.0 == 0.0 || num.is_nan() {
@@ -92,6 +95,7 @@ pub fn cao_e1_e2(v: &Array1<f64>, m_max: usize, tau: usize) -> Result<(Vec<f64>,
         // Without this the `m_max - 2` capacity below underflows.
         return Err("m_max >= 2".to_string());
     }
+    require_finite(v)?;
     let mut e1 = Vec::<f64>::with_capacity(m_max - 1);
     let mut e2 = Vec::<f64>::with_capacity(m_max - 2);
     for m in 1..m_max {
@@ -109,8 +113,9 @@ pub fn cao_e1_e2(v: &Array1<f64>, m_max: usize, tau: usize) -> Result<(Vec<f64>,
         let xp = delay_embed(v, m + 1, tau, l);
         let mut ratios = Vec::<f64>::with_capacity(l);
         let mut diffs = Vec::<f64>::with_capacity(l);
+        let nearest = nearest_neighbors(&xm);
         for i in 0..l {
-            let best = nearest_neighbor(&xm, i);
+            let best = nearest[i];
             let j = best.1;
             let num: f64 = xp
                 .row(i)

@@ -28,7 +28,7 @@ fn as_1d(y: PyReadonlyArray1<f64>) -> PyResult<Array1<f64>> {
     if a.ndim() != 1 {
         return Err(PyValueError::new_err("expected 1-D"));
     }
-    Ok(a.to_owned())
+    Ok(a.as_standard_layout().into_owned())
 }
 
 #[inline]
@@ -37,7 +37,20 @@ fn as_2d(x: PyReadonlyArray2<f64>) -> PyResult<Array2<f64>> {
     if a.ndim() != 2 {
         return Err(PyValueError::new_err("expected 2-D"));
     }
-    Ok(a.to_owned())
+    // Row-major even when the caller's array is not: a DataFrame's values or a
+    // transpose arrive column-major, and the algorithms slice rows.
+    Ok(a.as_standard_layout().into_owned())
+}
+
+#[inline]
+fn as_finite_1d(y: PyReadonlyArray1<f64>) -> PyResult<Array1<f64>> {
+    let v = as_1d(y)?;
+    if v.iter().any(|x| !x.is_finite()) {
+        return Err(PyValueError::new_err(
+            "series must be finite; drop or fill missing values first",
+        ));
+    }
+    Ok(v)
 }
 
 #[inline]
@@ -54,9 +67,16 @@ fn as_edges(edges: PyReadonlyArray2<usize>) -> PyResult<Vec<(usize, usize)>> {
 //
 
 #[pyfunction]
-fn hvg_edges(py: Python<'_>, y: PyReadonlyArray1<f64>) -> PyResult<Py<PyArray2<i64>>> {
+#[pyo3(signature = (y, limit=None))]
+fn hvg_edges(
+    py: Python<'_>,
+    y: PyReadonlyArray1<f64>,
+    limit: Option<u64>,
+) -> PyResult<Py<PyArray2<i64>>> {
     let v = as_1d(y)?;
-    Ok(graphs::hvg_edges(&v).into_pyarray(py).unbind())
+    let lim = limit.map(|l| l as usize);
+    let edges = py.detach(|| graphs::hvg_edges_within(&v, lim));
+    Ok(edges.into_pyarray(py).unbind())
 }
 
 #[pyfunction]
@@ -69,7 +89,7 @@ fn hvg_degrees(
 ) -> PyResult<Py<PyAny>> {
     let v = as_1d(y)?;
     let lim = limit.map(|l| l as usize);
-    let (in_deg, out_deg, n_edges) = graphs::hvg_degrees(&v, directed, lim);
+    let (in_deg, out_deg, n_edges) = py.detach(|| graphs::hvg_degrees(&v, directed, lim));
     let dict = PyDict::new(py);
     dict.set_item("n_edges", n_edges)?;
     dict.set_item("directed", directed)?;
@@ -83,9 +103,87 @@ fn hvg_degrees(
 }
 
 #[pyfunction]
-fn nvg_edges_sweepline(py: Python<'_>, y: PyReadonlyArray1<f64>) -> PyResult<Py<PyArray2<i64>>> {
+#[pyo3(signature = (y, limit=None))]
+fn nvg_edges_sweepline(
+    py: Python<'_>,
+    y: PyReadonlyArray1<f64>,
+    limit: Option<u64>,
+) -> PyResult<Py<PyArray2<i64>>> {
     let v = as_1d(y)?;
-    Ok(graphs::nvg_edges_sweepline(&v).into_pyarray(py).unbind())
+    let lim = limit.map(|l| l as usize);
+    let edges = py.detach(|| graphs::nvg_edges_within(&v, lim));
+    Ok(edges.into_pyarray(py).unbind())
+}
+
+#[pyfunction]
+#[pyo3(signature = (y, limit=None, max_edges=None, max_edges_per_node=None))]
+fn nvg_edges_capped(
+    py: Python<'_>,
+    y: PyReadonlyArray1<f64>,
+    limit: Option<u64>,
+    max_edges: Option<u64>,
+    max_edges_per_node: Option<u64>,
+) -> PyResult<(Py<PyArray2<i64>>, bool)> {
+    let v = as_1d(y)?;
+    let (lim, total, each) = (
+        limit.map(|l| l as usize),
+        max_edges.map(|l| l as usize),
+        max_edges_per_node.map(|l| l as usize),
+    );
+    let (edges, hit) = py.detach(|| graphs::nvg_edges_capped(&v, lim, total, each));
+    Ok((edges.into_pyarray(py).unbind(), hit))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, y, limit=None))]
+fn cross_visibility_edges(
+    py: Python<'_>,
+    x: PyReadonlyArray1<f64>,
+    y: PyReadonlyArray1<f64>,
+    limit: Option<u64>,
+) -> PyResult<Py<PyArray2<i64>>> {
+    let (a, b) = (as_finite_1d(x)?, as_finite_1d(y)?);
+    let lim = limit.map(|l| l as usize);
+    let edges = py
+        .detach(|| graphs::cross_visibility_edges(&a, &b, lim))
+        .map_err(PyValueError::new_err)?;
+    Ok(edges.into_pyarray(py).unbind())
+}
+
+/// Features of every window, shaped `[n_windows, n_features]`, with the names
+/// of the columns.
+#[pyfunction]
+#[pyo3(signature = (y, window, step=1, method="hvg", limit=None, path_length=false))]
+fn window_features(
+    py: Python<'_>,
+    y: PyReadonlyArray1<f64>,
+    window: usize,
+    step: usize,
+    method: &str,
+    limit: Option<u64>,
+    path_length: bool,
+) -> PyResult<(Py<PyArray2<f64>>, Vec<&'static str>)> {
+    let method = match method {
+        "hvg" => graphs::Visibility::Horizontal,
+        "nvg" => graphs::Visibility::Natural,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "method must be 'hvg' or 'nvg', got {other:?}"
+            )))
+        }
+    };
+    let view = y.as_array();
+    // Borrow the caller's buffer; copy only if it is strided.
+    let data = view.as_standard_layout();
+    let samples = data.as_slice().expect("standard layout");
+    let lim = limit.map(|l| l as usize);
+    let flat = py
+        .detach(|| graphs::window_features(samples, window, step, method, lim, path_length))
+        .map_err(PyValueError::new_err)?;
+    let names = graphs::WINDOW_FEATURES.to_vec();
+    let table = Array2::from_shape_vec((flat.len() / names.len(), names.len()), flat)
+        .expect("one column per feature");
+    Ok((table.into_pyarray(py).unbind(), names))
 }
 
 #[pyfunction]
@@ -93,7 +191,7 @@ fn nvg_edges_sweepline(py: Python<'_>, y: PyReadonlyArray1<f64>) -> PyResult<Py<
 fn nvg_degrees(py: Python<'_>, y: PyReadonlyArray1<f64>, limit: Option<u64>) -> PyResult<Py<PyAny>> {
     let v = as_1d(y)?;
     let lim = limit.map(|l| l as usize);
-    let (degrees, n_edges) = graphs::nvg_degrees(&v, lim);
+    let (degrees, n_edges) = py.detach(|| graphs::nvg_degrees(&v, lim));
     let dict = PyDict::new(py);
     dict.set_item("n_edges", n_edges)?;
     dict.set_item("degree", degrees.into_pyarray(py).unbind())?;
@@ -115,7 +213,8 @@ fn cdist_dtw(
     // Use u64 at the Python boundary (usize is platform-dependent and causes
     // a segfault with keyword args under PyO3 0.19 + Python 3.14).
     let band_usize = band.map(|b| b as usize);
-    Ok(distance::cdist_dtw(&a, band_usize).into_pyarray(py).unbind())
+    let out = py.detach(|| distance::cdist_dtw(&a, band_usize));
+    Ok(out.into_pyarray(py).unbind())
 }
 
 #[pyfunction]
@@ -129,9 +228,8 @@ fn cdist_dtw_rectangular(
     let aa = as_2d(a)?;
     let bb = as_2d(b)?;
     let band_usize = band.map(|v| v as usize);
-    Ok(distance::cdist_dtw_rectangular(&aa, &bb, band_usize)
-        .into_pyarray(py)
-        .unbind())
+    let out = py.detach(|| distance::cdist_dtw_rectangular(&aa, &bb, band_usize));
+    Ok(out.into_pyarray(py).unbind())
 }
 
 #[pyfunction]
@@ -141,7 +239,9 @@ fn knn(
     k: usize,
 ) -> PyResult<(Py<PyArray2<usize>>, Py<PyArray2<f64>>)> {
     let a = as_2d(x)?;
-    let (idx, dst) = distance::knn(&a, k).map_err(PyValueError::new_err)?;
+    let (idx, dst) = py
+        .detach(|| distance::knn(&a, k))
+        .map_err(PyValueError::new_err)?;
     Ok((
         idx.into_pyarray(py).unbind(),
         dst.into_pyarray(py).unbind(),
@@ -151,7 +251,9 @@ fn knn(
 #[pyfunction]
 fn radius(py: Python<'_>, x: PyReadonlyArray2<f64>, eps: f64) -> PyResult<Py<PyAny>> {
     let a = as_2d(x)?;
-    let neighs = distance::radius(&a, eps).map_err(PyValueError::new_err)?;
+    let neighs = py
+        .detach(|| distance::radius(&a, eps))
+        .map_err(PyValueError::new_err)?;
     Ok(neighs.into_pyobject(py)?.unbind())
 }
 
@@ -168,7 +270,8 @@ fn rn_adj_epsilon(
     theiler: usize,
 ) -> PyResult<Py<PyArray2<u8>>> {
     let points = as_2d(x)?;
-    let adj = graphs::rn_adj_epsilon(&points, eps, Metric::from_name(metric), theiler);
+    let metric = Metric::from_name(metric);
+    let adj = py.detach(|| graphs::rn_adj_epsilon(&points, eps, metric, theiler));
     Ok(adj.into_pyarray(py).unbind())
 }
 
@@ -184,14 +287,9 @@ fn event_sync(
     adaptive: bool,
     tau_max: Option<f64>,
 ) -> PyResult<Py<PyArray1<f64>>> {
-    let a = e1.as_array().to_owned();
-    let b = e2.as_array().to_owned();
-    let result = distance::event_sync(
-        a.as_slice().unwrap(),
-        b.as_slice().unwrap(),
-        adaptive,
-        tau_max,
-    );
+    let a = e1.as_array().to_vec();
+    let b = e2.as_array().to_vec();
+    let result = distance::event_sync(&a, &b, adaptive, tau_max);
     Ok(PyArray1::from_vec(py, result.into_packed()).unbind())
 }
 
@@ -209,7 +307,8 @@ fn false_nearest_neighbors(
     atol: f64,
 ) -> PyResult<Py<PyArray1<f64>>> {
     let v = as_1d(x)?;
-    let out = embedding::false_nearest_neighbors(&v, m_max, tau, rtol, atol)
+    let out = py
+        .detach(|| embedding::false_nearest_neighbors(&v, m_max, tau, rtol, atol))
         .map_err(PyValueError::new_err)?;
     Ok(PyArray1::from_vec(py, out).unbind())
 }
@@ -290,7 +389,9 @@ fn cao_e1_e2(
     tau: usize,
 ) -> PyResult<(Py<PyArray1<f64>>, Py<PyArray1<f64>>)> {
     let v = as_1d(x)?;
-    let (e1, e2) = embedding::cao_e1_e2(&v, m_max, tau).map_err(PyValueError::new_err)?;
+    let (e1, e2) = py
+        .detach(|| embedding::cao_e1_e2(&v, m_max, tau))
+        .map_err(PyValueError::new_err)?;
     Ok((
         PyArray1::from_vec(py, e1).unbind(),
         PyArray1::from_vec(py, e2).unbind(),
@@ -338,9 +439,9 @@ fn clustering_avg(_py: Python<'_>, n: usize, edges: PyReadonlyArray2<usize>) -> 
 }
 
 #[pyfunction]
-fn mean_shortest_path(_py: Python<'_>, n: usize, edges: PyReadonlyArray2<usize>) -> PyResult<f64> {
+fn mean_shortest_path(py: Python<'_>, n: usize, edges: PyReadonlyArray2<usize>) -> PyResult<f64> {
     let e = as_edges(edges)?;
-    Ok(graphs::mean_shortest_path(n, &e))
+    Ok(py.detach(|| graphs::mean_shortest_path(n, &e)))
 }
 
 //
@@ -353,7 +454,7 @@ fn surrogate_phase(
     x: PyReadonlyArray1<f64>,
     seed: u64,
 ) -> PyResult<Py<PyArray1<f64>>> {
-    let v = as_1d(x)?;
+    let v = as_finite_1d(x)?;
     Ok(PyArray1::from_vec(py, utils::surrogate_phase(&v, seed)).unbind())
 }
 
@@ -364,7 +465,7 @@ fn iaaft(
     iters: usize,
     seed: u64,
 ) -> PyResult<Py<PyArray1<f64>>> {
-    let v = as_1d(x)?;
+    let v = as_finite_1d(x)?;
     Ok(PyArray1::from_vec(py, utils::iaaft(&v, iters, seed)).unbind())
 }
 
@@ -375,7 +476,7 @@ fn iaaft_legacy(
     iters: usize,
     seed: u64,
 ) -> PyResult<Py<PyArray1<f64>>> {
-    let v = as_1d(x)?;
+    let v = as_finite_1d(x)?;
     Ok(PyArray1::from_vec(py, utils::iaaft_legacy(&v, iters, seed)).unbind())
 }
 
@@ -511,6 +612,9 @@ fn ts2net_rs(m: &pyo3::Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hvg_degrees, m)?)?;
     m.add_function(wrap_pyfunction!(nvg_edges_sweepline, m)?)?;
     m.add_function(wrap_pyfunction!(nvg_degrees, m)?)?;
+    m.add_function(wrap_pyfunction!(nvg_edges_capped, m)?)?;
+    m.add_function(wrap_pyfunction!(cross_visibility_edges, m)?)?;
+    m.add_function(wrap_pyfunction!(window_features, m)?)?;
     m.add_function(wrap_pyfunction!(cdist_dtw, m)?)?;
     m.add_function(wrap_pyfunction!(cdist_dtw_rectangular, m)?)?;
     m.add_function(wrap_pyfunction!(knn, m)?)?;

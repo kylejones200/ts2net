@@ -1,128 +1,234 @@
 //! k-d tree neighbour queries over embedded points.
+//!
+//! Written here rather than taken from a crate because of repeated values.
+//! Bucketed k-d trees split a bucket on one axis and cannot do so when more
+//! points than the bucket holds share a coordinate, which a quantized sensor,
+//! a flat-lining meter or a constant series produces routinely. This tree
+//! splits by rank instead of by value, so ties never prevent a split.
 
-use kiddo::{KdTree, SquaredEuclidean};
 use ndarray::{Array2, Axis};
+use rayon::prelude::*;
 
-/// Largest embedding dimension the k-d tree backend is instantiated for.
+/// Largest dimension [`knn`] and [`radius`] accept.
 ///
-/// `kiddo` takes the dimension as a const generic, so each width has to be
-/// monomorphised explicitly. The limit is therefore an implementation choice,
-/// not a mathematical one, and it used to sit at 6 -- below the dimension real
-/// signals frequently reconstruct into, and below what convergent cross
-/// mapping needs, since that is nearest-neighbour search in a shadow manifold.
-/// Raised to 16, which covers the reconstructions this library produces; the
-/// cost is compile time and binary size for the unused widths.
+/// A policy limit, not a structural one: pruning stops paying for itself well
+/// before this width and a query becomes a scan of every point. It covers the
+/// reconstructions this library produces.
 pub const MAX_KDTREE_DIM: usize = 16;
 
-fn knn_impl<const M: usize>(pts: &Array2<f64>, k: usize) -> (Array2<usize>, Array2<f64>) {
-    let n = pts.len_of(Axis(0));
-    let mut tree: KdTree<f64, M> = KdTree::new();
-    for (i, row) in pts.outer_iter().enumerate() {
-        let mut p = [0.0f64; M];
-        for d in 0..M {
-            p[d] = row[d];
-        }
-        tree.add(&p, i as u64);
+const LEAF: usize = 16;
+
+enum Node {
+    Leaf {
+        lo: usize,
+        hi: usize,
+        /// Every point in the leaf is the same point.
+        uniform: bool,
+    },
+    Split {
+        axis: usize,
+        value: f64,
+        left: usize,
+        right: usize,
+    },
+}
+
+/// A static k-d tree over the rows of a matrix.
+pub(crate) struct Tree {
+    dim: usize,
+    /// Point coordinates in leaf order, row-major.
+    coords: Vec<f64>,
+    /// Original row of each point, in leaf order.
+    rows: Vec<usize>,
+    nodes: Vec<Node>,
+    root: usize,
+}
+
+impl Tree {
+    /// Build over the rows of `pts`, which must all be finite.
+    pub(crate) fn new(pts: &Array2<f64>) -> Self {
+        let (n, dim) = pts.dim();
+        let mut rows: Vec<usize> = (0..n).collect();
+        let mut nodes = Vec::with_capacity(2 * n / LEAF + 1);
+        let root = Self::split(pts, &mut rows, 0, &mut nodes);
+        let coords = rows.iter().flat_map(|&r| pts.row(r).to_vec()).collect();
+        Tree { dim, coords, rows, nodes, root }
     }
-    let mut idx = Array2::<usize>::zeros((n, k));
-    let mut dst = Array2::<f64>::zeros((n, k));
-    for (i, row) in pts.outer_iter().enumerate() {
-        let mut q = [0.0f64; M];
-        for d in 0..M {
-            q[d] = row[d];
+
+    fn split(
+        pts: &Array2<f64>,
+        rows: &mut [usize],
+        offset: usize,
+        nodes: &mut Vec<Node>,
+    ) -> usize {
+        let n = rows.len();
+        // Split the widest axis.
+        let (mut axis, mut spread) = (0, 0.0);
+        for d in 0..pts.ncols() {
+            let (lo, hi) = rows
+                .iter()
+                .map(|&r| pts[[r, d]])
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+                    (a.min(v), b.max(v))
+                });
+            if hi - lo > spread {
+                axis = d;
+                spread = hi - lo;
+            }
         }
-        let res = tree.nearest_n::<SquaredEuclidean>(&q, k + 1);
-        let mut t = 0;
-        for neighbor in res.iter() {
-            let j_usize = neighbor.item as usize;
-            if j_usize != i && t < k {
-                idx[[i, t]] = j_usize;
-                dst[[i, t]] = neighbor.distance.sqrt();
-                t += 1;
+        let uniform = spread == 0.0;
+        if n <= LEAF || uniform {
+            // Ascending rows let a uniform leaf stop at the first rejection.
+            rows.sort_unstable();
+            nodes.push(Node::Leaf { lo: offset, hi: offset + n, uniform });
+            return nodes.len() - 1;
+        }
+        let mid = n / 2;
+        rows.select_nth_unstable_by(mid, |&a, &b| pts[[a, axis]].total_cmp(&pts[[b, axis]]));
+        let value = pts[[rows[mid], axis]];
+        let (l, r) = rows.split_at_mut(mid);
+        let left = Self::split(pts, l, offset, nodes);
+        let right = Self::split(pts, r, offset + mid, nodes);
+        nodes.push(Node::Split { axis, value, left, right });
+        nodes.len() - 1
+    }
+
+    #[inline]
+    fn dist2(&self, slot: usize, q: &[f64]) -> f64 {
+        self.coords[slot * self.dim..(slot + 1) * self.dim]
+            .iter()
+            .zip(q)
+            .map(|(a, b)| (a - b) * (a - b))
+            .sum()
+    }
+
+    /// The `k` nearest rows to `q` as `(squared distance, row)`, excluding row
+    /// `skip`. Equal distances are ordered by row, so the answer is unique.
+    pub(crate) fn nearest(&self, q: &[f64], k: usize, skip: usize) -> Vec<(f64, usize)> {
+        let mut best = Vec::with_capacity(k + 1);
+        if k > 0 {
+            self.nearest_in(self.root, q, k, skip, &mut best);
+        }
+        best
+    }
+
+    fn nearest_in(
+        &self,
+        node: usize,
+        q: &[f64],
+        k: usize,
+        skip: usize,
+        best: &mut Vec<(f64, usize)>,
+    ) {
+        match self.nodes[node] {
+            Node::Leaf { lo, hi, uniform } => {
+                for slot in lo..hi {
+                    let row = self.rows[slot];
+                    if row == skip {
+                        continue;
+                    }
+                    let cand = (self.dist2(slot, q), row);
+                    if best.len() == k && cand >= best[k - 1] {
+                        if uniform {
+                            break;
+                        }
+                        continue;
+                    }
+                    let at = best.partition_point(|b| *b < cand);
+                    best.insert(at, cand);
+                    best.truncate(k);
+                }
+            }
+            Node::Split { axis, value, left, right } => {
+                let gap = q[axis] - value;
+                let (near, far) = if gap < 0.0 { (left, right) } else { (right, left) };
+                self.nearest_in(near, q, k, skip, best);
+                // `<=` keeps equidistant points with a smaller row reachable.
+                if best.len() < k || gap * gap <= best[k - 1].0 {
+                    self.nearest_in(far, q, k, skip, best);
+                }
             }
         }
     }
-    (idx, dst)
+
+    fn within(&self, node: usize, q: &[f64], r2: f64, skip: usize, out: &mut Vec<usize>) {
+        match self.nodes[node] {
+            Node::Leaf { lo, hi, .. } => out.extend(
+                (lo..hi)
+                    .filter(|&s| self.rows[s] != skip && self.dist2(s, q) <= r2)
+                    .map(|s| self.rows[s]),
+            ),
+            Node::Split { axis, value, left, right } => {
+                let gap = q[axis] - value;
+                let (near, far) = if gap < 0.0 { (left, right) } else { (right, left) };
+                self.within(near, q, r2, skip, out);
+                if gap * gap <= r2 {
+                    self.within(far, q, r2, skip, out);
+                }
+            }
+        }
+    }
 }
 
-fn radius_impl<const M: usize>(pts: &Array2<f64>, eps: f64) -> Vec<Vec<usize>> {
-    let n = pts.len_of(Axis(0));
-    let mut tree: KdTree<f64, M> = KdTree::new();
-    for (i, row) in pts.outer_iter().enumerate() {
-        let mut p = [0.0f64; M];
-        for d in 0..M {
-            p[d] = row[d];
-        }
-        tree.add(&p, i as u64);
+fn check(pts: &Array2<f64>) -> Result<(), String> {
+    let dim = pts.len_of(Axis(1));
+    if dim == 0 || dim > MAX_KDTREE_DIM {
+        return Err(format!(
+            "dimension up to {MAX_KDTREE_DIM} is supported, got {dim}"
+        ));
     }
-    let r2 = eps * eps;
-    let mut out: Vec<Vec<usize>> = Vec::with_capacity(n);
-    for (i, row) in pts.outer_iter().enumerate() {
-        let mut q = [0.0f64; M];
-        for d in 0..M {
-            q[d] = row[d];
-        }
-        let res = tree.within_unsorted::<SquaredEuclidean>(&q, r2);
-        let v: Vec<usize> = res
-            .iter()
-            .filter_map(|neighbor| {
-                let j_usize = neighbor.item as usize;
-                if j_usize != i {
-                    Some(j_usize)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        out.push(v);
+    if pts.iter().any(|v| !v.is_finite()) {
+        return Err("points must be finite; drop or fill missing values first".to_string());
     }
-    out
+    Ok(())
 }
 
 /// `k` nearest neighbours of every row of `pts`, excluding the point itself.
 ///
-/// Returns `(indices, distances)`, both shaped `[n, k]`. Errors when the
-/// column count exceeds [`MAX_KDTREE_DIM`].
-/// Dispatch a call on the runtime dimension to its monomorphised instance.
-///
-/// One arm per supported width, because the width is a const generic. Written
-/// as a macro so `knn` and `radius` cannot drift apart, which is how a ceiling
-/// ends up applying to one entry point and not the other.
-macro_rules! dispatch_on_dimension {
-    ($dim:expr, $call:ident, $($arg:expr),* $(,)?) => {
-        match $dim {
-            1 => Ok($call::<1>($($arg),*)),
-            2 => Ok($call::<2>($($arg),*)),
-            3 => Ok($call::<3>($($arg),*)),
-            4 => Ok($call::<4>($($arg),*)),
-            5 => Ok($call::<5>($($arg),*)),
-            6 => Ok($call::<6>($($arg),*)),
-            7 => Ok($call::<7>($($arg),*)),
-            8 => Ok($call::<8>($($arg),*)),
-            9 => Ok($call::<9>($($arg),*)),
-            10 => Ok($call::<10>($($arg),*)),
-            11 => Ok($call::<11>($($arg),*)),
-            12 => Ok($call::<12>($($arg),*)),
-            13 => Ok($call::<13>($($arg),*)),
-            14 => Ok($call::<14>($($arg),*)),
-            15 => Ok($call::<15>($($arg),*)),
-            16 => Ok($call::<16>($($arg),*)),
-            other => Err(format!(
-                "dimension up to {MAX_KDTREE_DIM} is supported, got {other}"
-            )),
-        }
-    };
-}
-
+/// Returns `(indices, distances)`, both shaped `[n, k]`, nearest first with
+/// equal distances ordered by row. Errors when `k` is not below the number of
+/// points, when a coordinate is not finite, or when the column count exceeds
+/// [`MAX_KDTREE_DIM`].
 pub fn knn(pts: &Array2<f64>, k: usize) -> Result<(Array2<usize>, Array2<f64>), String> {
-    dispatch_on_dimension!(pts.len_of(Axis(1)), knn_impl, pts, k)
+    check(pts)?;
+    let n = pts.nrows();
+    if n > 0 && k >= n {
+        return Err(format!("k must be below the number of points ({n}), got {k}"));
+    }
+    if n == 0 {
+        return Ok((Array2::zeros((0, k)), Array2::zeros((0, k))));
+    }
+    let tree = Tree::new(pts);
+    let found: Vec<Vec<(f64, usize)>> = (0..n)
+        .into_par_iter()
+        .map(|i| tree.nearest(&pts.row(i).to_vec(), k, i))
+        .collect();
+    Ok((
+        Array2::from_shape_fn((n, k), |(i, t)| found[i][t].1),
+        Array2::from_shape_fn((n, k), |(i, t)| found[i][t].0.sqrt()),
+    ))
 }
 
-/// Indices of all neighbours within `eps` of each row of `pts`, self excluded.
+/// Indices of all neighbours within `eps` of each row of `pts`, self excluded,
+/// in ascending order.
 ///
-/// Errors when the column count exceeds [`MAX_KDTREE_DIM`].
+/// Errors when a coordinate is not finite or when the column count exceeds
+/// [`MAX_KDTREE_DIM`].
 pub fn radius(pts: &Array2<f64>, eps: f64) -> Result<Vec<Vec<usize>>, String> {
-    dispatch_on_dimension!(pts.len_of(Axis(1)), radius_impl, pts, eps)
+    check(pts)?;
+    if pts.nrows() == 0 {
+        return Ok(Vec::new());
+    }
+    let tree = Tree::new(pts);
+    Ok((0..pts.nrows())
+        .into_par_iter()
+        .map(|i| {
+            let mut out = Vec::new();
+            tree.within(tree.root, &pts.row(i).to_vec(), eps * eps, i, &mut out);
+            out.sort_unstable();
+            out
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -175,5 +281,52 @@ mod tests {
         // Lorenz needs 3, but real signals reconstruct higher; 6 was below
         // what this library's own embedding routines can produce.
         assert!(MAX_KDTREE_DIM >= 10);
+    }
+
+    /// Every pairwise distance, sorted the way [`knn`] promises.
+    fn brute(pts: &Array2<f64>, i: usize) -> Vec<(f64, usize)> {
+        let mut all: Vec<(f64, usize)> = (0..pts.nrows())
+            .filter(|&j| j != i)
+            .map(|j| {
+                let d: f64 = (0..pts.ncols())
+                    .map(|c| (pts[[i, c]] - pts[[j, c]]).powi(2))
+                    .sum();
+                (d, j)
+            })
+            .collect();
+        all.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        all
+    }
+
+    #[test]
+    fn heavily_tied_points_match_brute_force() {
+        // Hundreds of points on a handful of coordinates: what a quantized
+        // sensor embeds to, and what used to abort the process.
+        for levels in [1usize, 2, 3, 7] {
+            let pts = Array2::from_shape_fn((400, 3), |(i, c)| {
+                (((i * 7919 + c * 104_729) >> 3) % levels) as f64
+            });
+            let (idx, dst) = knn(&pts, 5).unwrap();
+            let near = radius(&pts, 1.0).unwrap();
+            for i in 0..pts.nrows() {
+                let want = brute(&pts, i);
+                for t in 0..5 {
+                    assert_eq!(idx[[i, t]], want[t].1);
+                    assert_eq!(dst[[i, t]], want[t].0.sqrt());
+                }
+                let mut r: Vec<usize> =
+                    want.iter().filter(|w| w.0 <= 1.0).map(|w| w.1).collect();
+                r.sort_unstable();
+                assert_eq!(near[i], r);
+            }
+        }
+    }
+
+    #[test]
+    fn unanswerable_queries_are_errors_not_padding() {
+        let pts = array![[0.0], [1.0], [2.0]];
+        assert!(knn(&pts, 3).is_err());
+        assert!(knn(&array![[0.0], [f64::NAN], [1.0]], 1).is_err());
+        assert!(radius(&array![[0.0], [f64::INFINITY]], 1.0).is_err());
     }
 }

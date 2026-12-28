@@ -21,12 +21,9 @@ ndarray = "0.17"
 pyo3 = { version = "0.28", optional = true }
 numpy = { version = "0.28", optional = true }
 rayon = "1.10"
-kiddo = "4"   # Fast k-d tree with constant dimension support
 rand = "0.8"  # Random number generation
-rand_distr = "0.4"  # Random distributions
 rustfft = "6"  # Fast Fourier transforms
 num-complex = "0.4"  # Complex number support
-approx = "0.5"  # Approximate equality comparisons
 
 [features]
 # `python` builds src/python.rs, the PyO3 binding layer, and is what maturin
@@ -50,4 +47,7 @@ rstest = "0.18"
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# Unwind, so a bug in the extension surfaces as a Python exception. With
+# "abort" it takes the interpreter, and whatever notebook or service is running
+# in it, down with it.
+panic = "unwind"
