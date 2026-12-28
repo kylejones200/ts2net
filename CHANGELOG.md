@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-28
+
+### Fixed
+- **`import ts2net` works from the published wheels.** The 0.8.0 and 0.9.0
+  wheels contained only the compiled `ts2net_rs` module and no `ts2net`
+  package, so they installed cleanly and then failed on import. The publish
+  workflow now installs each platform's wheel and imports `ts2net` before
+  anything is uploaded.
+
 ### Added
 - **`ts2net.reconstruct()`** -- the reconstructed state space as a first-class
   object, owning the delay-embedding convention that was previously written out
@@ -386,7 +395,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project structure optimized for distribution
 - Documentation setup with Sphinx
 
-[Unreleased]: https://github.com/kylejones200/ts2net/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/kylejones200/ts2net/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/kylejones200/ts2net/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/kylejones200/ts2net/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/kylejones200/ts2net/releases/tag/v0.8.0
 

@@ -1,5 +1,5 @@
 agent: ts2net-agent
-version: "0.9.0"
+version: "0.9.1"
 owner: ts2net
 git_revision: dd45caa35ace12cbf02a0804f7ffcee9d6635acf
 runtime: cli
