@@ -51,16 +51,6 @@
       }
     },
     {
-      "id": "spain_hvg_mean_degree",
-      "method": "spain_hvg_mean_degree",
-      "citation": "Spain multi-meter experiment — empirical HVG degree ≈ 4",
-      "params": {
-        "min_mean": 3.95,
-        "max_mean": 4.05,
-        "optional": true
-      }
-    },
-    {
       "id": "rqa_sine_determinism",
       "method": "rqa_periodic_determinism",
       "citation": "Marwan et al. (2007) Phys. Rep. — high DET for periodic recurrence plots",

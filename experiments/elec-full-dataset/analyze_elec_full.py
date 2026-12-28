@@ -5,14 +5,13 @@ Strategy: HVG, NVG, Transition only. NO RNN (too slow).
 Memory-efficient: NO dense matrices. Process one series at a time.
 """
 
-import sys
-sys.path.insert(0, '/Users/k.jones/Desktop/morocco-net/ts2net')
+import os
 
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-from ts2net_rs import hvg_edges, nvg_edges_sweepline
 from ts2net import TransitionNetwork
+from ts2net_rs import hvg_edges, nvg_edges_sweepline
 from tqdm import tqdm
 import json
 import warnings
@@ -26,8 +25,10 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 # CONFIGURATION
 # ============================================================================
-ELEC_DATA_PATH = '/Users/k.jones/Downloads/ELEC.parquet'
-OUTPUT_DIR = '/Users/k.jones/Desktop/morocco-net'
+ELEC_DATA_PATH = os.environ.get(
+    'ELEC_DATA_PATH', '/Users/k.jones/Downloads/ELEC.parquet'
+)
+OUTPUT_DIR = os.path.dirname(os.path.abspath(__file__))
 MIN_POINTS_PER_SERIES = 50  # Need decent time series length
 SAVE_EVERY = 1000  # Save progress every N series
 
@@ -319,7 +320,8 @@ ax11 = plt.subplot(3, 4, 11)
 data_to_plot = [results_df['hvg_avg_degree'], 
                 results_df['nvg_avg_degree'], 
                 results_df['tn_avg_degree']]
-bp = plt.boxplot(data_to_plot, labels=['HVG', 'NVG', 'TN'], patch_artist=True)
+bp = plt.boxplot(data_to_plot, patch_artist=True)
+plt.xticks([1, 2, 3], ['HVG', 'NVG', 'TN'])
 bp['boxes'][0].set_facecolor('lightblue')
 bp['boxes'][1].set_facecolor('orange')
 bp['boxes'][2].set_facecolor('lightgreen')

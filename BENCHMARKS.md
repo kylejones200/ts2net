@@ -17,7 +17,11 @@ Key Achievements:
 > the mean degree of quantized data toward 4 whatever its structure. The HVG
 > and NVG columns in `experiments/` are affected wherever readings repeat, as
 > meter readings do. A mean near 4 on such data was not evidence of
-> correctness. The solvers are now checked against the definition directly.
+> correctness. The Morocco recurrence columns were computed without the embedding
+> they name. The solvers are now checked against the definition directly.
+>
+> To rerun, set `MOROCCO_DATA_PATH`, `SPAIN_DATA_PATH` or `ELEC_DATA_PATH` and
+> run the `analyze_*.py` script in each experiment folder.
 
 ## Visibility Solver Timings
 

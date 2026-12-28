@@ -9,14 +9,13 @@ Strategy:
 - All metrics computed from edge lists or degree vectors directly
 """
 
-import sys
-sys.path.insert(0, '/Users/k.jones/Desktop/morocco-net/ts2net')
+import os
 
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-from ts2net_rs import hvg_edges, nvg_edges_sweepline
 from ts2net import RecurrenceNetwork, TransitionNetwork
+from ts2net_rs import hvg_edges, nvg_edges_sweepline
 from ts2net.multivariate import ts_dist, net_knn
 from scipy.sparse import csr_matrix
 import warnings
@@ -31,7 +30,7 @@ logger.info("FULL RESOLUTION NETWORK ANALYSIS")
 logger.info("="*80)
 
 # Load data
-df = pd.read_parquet('Data_Morocco.parquet')
+df = pd.read_parquet(os.environ.get('MOROCCO_DATA_PATH', 'Data_Morocco.parquet'))
 logger.info(f"\nData: {len(df):,} points (10-minute intervals)")
 logger.info(f"Date range: {df['DateTime'].min()} to {df['DateTime'].max()}")
 logger.info(f"Zones: {df.columns.tolist()[1:]}\n")
@@ -122,7 +121,7 @@ nvg_results = {}
 # Let's try a resampled version for NVG to keep it tractable
 
 logger.info("Using 1H resampling for NVG to keep tractable...")
-df_1h = df.set_index('DateTime').resample('1H').mean().reset_index().dropna()
+df_1h = df.set_index('DateTime').resample('1h').mean().reset_index().dropna()
 data_1h = {zone: df_1h[zone].values for zone in zones}
 logger.info(f"NVG data: {len(df_1h):,} points (1-hour intervals)\n")
 
@@ -150,7 +149,7 @@ logger.info("3. RECURRENCE NETWORK - 2H RESAMPLING")
 logger.info("="*80)
 logger.info("Note: Recurrence is inherently O(n²), resampling required for tractability\n")
 
-df_2h = df.set_index('DateTime').resample('2H').mean().reset_index().dropna()
+df_2h = df.set_index('DateTime').resample('2h').mean().reset_index().dropna()
 data_2h = {zone: df_2h[zone].values for zone in zones}
 logger.info(f"Recurrence data: {len(df_2h):,} points (2-hour intervals)\n")
 

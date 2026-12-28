@@ -146,40 +146,6 @@ def _check_recurrence_threshold_monotonicity(params: dict[str, Any]) -> FixtureR
     )
 
 
-def _check_spain_hvg_mean_degree(params: dict[str, Any]) -> FixtureResult:
-    from ts2net.datasets import load_dataset
-
-    lo = float(params.get("min_mean", 3.95))
-    hi = float(params.get("max_mean", 4.05))
-    try:
-        data = load_dataset("spain_meters_summary")
-    except FileNotFoundError as exc:
-        if params.get("optional", True):
-            return FixtureResult(
-                id="",
-                method="spain_hvg_mean_degree",
-                passed=True,
-                message=f"skipped: {exc}",
-                observed={"skipped": True},
-            )
-        return FixtureResult(
-            id="",
-            method="spain_hvg_mean_degree",
-            passed=False,
-            message=str(exc),
-        )
-
-    mean_deg = float(np.mean(data["X"][:, 0]))
-    passed = lo <= mean_deg <= hi
-    return FixtureResult(
-        id="",
-        method="spain_hvg_mean_degree",
-        passed=passed,
-        message=f"mean hvg_avg_degree={mean_deg:.4f} (expected [{lo}, {hi}])",
-        observed={"mean_hvg_avg_degree": mean_deg, "n_meters": data["metadata"]["n_meters"]},
-    )
-
-
 def _check_rqa_periodic_det(params: dict[str, Any]) -> FixtureResult:
     from ts2net.graphs.recurrence import recurrence_quantification
 
@@ -249,7 +215,6 @@ _CHECKERS = {
     "visibility_irreversibility": _check_visibility_irreversibility,
     "transfer_entropy_asymmetry": _check_transfer_entropy_asymmetry,
     "recurrence_threshold_monotonicity": _check_recurrence_threshold_monotonicity,
-    "spain_hvg_mean_degree": _check_spain_hvg_mean_degree,
     "rqa_periodic_determinism": _check_rqa_periodic_det,
     "pcmci_lagged_coupling": _check_pcmci_lagged_coupling,
 }

@@ -5,14 +5,13 @@ Strategy: HVG, NVG (with horizon), Transition only. NO RNN (too slow for this sc
 Memory-efficient: NO dense matrices, degrees computed directly from edges.
 """
 
-import sys
-sys.path.insert(0, '/Users/k.jones/Desktop/morocco-net/ts2net')
+import os
 
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-from ts2net_rs import hvg_edges, nvg_edges_sweepline
 from ts2net import TransitionNetwork
+from ts2net_rs import hvg_edges, nvg_edges_sweepline
 from tqdm import tqdm
 import warnings
 import logging
@@ -24,12 +23,12 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 # CONFIGURATION
 # ============================================================================
-SPAIN_DATA_PATH = '/Users/k.jones/Downloads/meter-data-analytics/academic_articles/spain/spain_smart_meter_data.parquet'
-OUTPUT_DIR = '/Users/k.jones/Desktop/morocco-net'  # Save results here
+SPAIN_DATA_PATH = os.environ.get('SPAIN_DATA_PATH', '/Users/k.jones/Downloads/meter-data-analytics/academic_articles/spain/spain_smart_meter_data.parquet')
+OUTPUT_DIR = os.path.dirname(os.path.abspath(__file__))
 NVG_HORIZON_LIMIT = 2000  # Bound NVG edges per node
 MIN_POINTS_PER_METER = 100  # Skip meters with < 100 readings
 MAX_METERS_TO_PROCESS = 50  # Process top N meters by reading count
-RESAMPLE_INTERVAL = '1H'  # Resample to hourly for tractability
+RESAMPLE_INTERVAL = '1h'  # Resample to hourly for tractability
 
 logger.info("="*80)
 logger.info("SPAIN SMART METER - LARGE SCALE NETWORK ANALYSIS")
@@ -268,7 +267,8 @@ ax9 = plt.subplot(3, 3, 9)
 data_to_plot = [results_df['hvg_avg_degree'], 
                 results_df['nvg_avg_degree'], 
                 results_df['tn_avg_degree']]
-plt.boxplot(data_to_plot, labels=['HVG', 'NVG', 'TN'])
+plt.boxplot(data_to_plot)
+plt.xticks([1, 2, 3], ['HVG', 'NVG', 'TN'])
 plt.ylabel('Average Degree')
 plt.title('Degree Distribution Summary')
 plt.grid(True, alpha=0.3, axis='y')
