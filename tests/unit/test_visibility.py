@@ -74,7 +74,7 @@ class TestHVGAlgorithm:
                     # Check horizontal visibility
                     visible = True
                     for k in range(i + 1, j):
-                        if x[k] > min(x[i], x[j]):
+                        if x[k] >= min(x[i], x[j]):
                             visible = False
                             break
                     if visible:

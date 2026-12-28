@@ -61,7 +61,13 @@ pip install 'ts2net[pipeline]'   # YAML CLI
 
 ### Breaking changes (v0.9 → v1.0)
 
-None planned for core builders. Experimental modules (pipeline YAML, neural inference)
+Visibility graphs of series with repeated or exactly collinear values change,
+because earlier versions kept edges the definition excludes. Recompute stored
+features and refit models trained on them if the data is quantized. Continuous
+data is unaffected. `temporal_asymmetry_index` now measures irreversibility and
+is no longer zero.
+
+No other changes to core builders are planned. Experimental modules (pipeline YAML, neural inference)
 may rename parameters; check CHANGELOG before upgrading minors.
 
 ## Upgrading from v0.8.x or earlier

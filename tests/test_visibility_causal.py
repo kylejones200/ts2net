@@ -29,10 +29,28 @@ class TestDirectedVisibilityAnalysis:
         result = directed_visibility_analysis(asymmetric, compare_reversed=False)
         assert result.irreversibility_score > 0.0
 
-    def test_temporal_asymmetry_index_nonzero_for_asymmetric_signal(self):
+    def test_a_ramp_then_a_plateau_is_beyond_what_an_hvg_sees(self):
+        # Both parts are paths, in either direction. A non-zero index here came
+        # from edges that ties should have blocked.
         x = np.concatenate([np.linspace(0, 10, 100), np.zeros(100)])
-        result = directed_visibility_analysis(x, compare_reversed=True)
-        assert result.temporal_asymmetry_index != 0.0
+        result = directed_visibility_analysis(x)
+        assert result.graph.number_of_edges() == len(x) - 1
+        assert result.temporal_asymmetry_index == 0.0
+
+    def test_temporal_asymmetry_index_separates_irreversible_from_reversible(self):
+        rng = np.random.default_rng(0)
+        sawtooth = np.tile(np.arange(20.0), 100) + rng.normal(0, 0.01, 2000)
+        noise = rng.standard_normal(2000)
+        half = rng.standard_normal(1000)
+        palindrome = np.concatenate([half, half[::-1]])
+
+        def index(x):
+            return directed_visibility_analysis(x).temporal_asymmetry_index
+
+        assert index(palindrome) == 0.0
+        assert index(noise) < 0.01
+        assert index(sawtooth) > 20 * index(noise)
+        assert index(sawtooth) == pytest.approx(index(sawtooth[::-1]))
 
     def test_visibility_irreversibility_shorthand(self):
         x = np.linspace(0, 1, 100)

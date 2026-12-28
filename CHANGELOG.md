@@ -7,6 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (these change results)
+- **HVG was wrong whenever values repeat.** An intermediate sample equal to the
+  lower end did not block, against the documented rule and Luque et al. (2009).
+  `HVG().build([1, 1, 2])` returned the edge `(0, 2)`. The numba and Rust
+  solvers shared the error. Continuous data is unaffected. Quantized sensors,
+  meters and counts are not, and their mean degree was inflated toward 4. At
+  0.1 resolution a gamma load of 88,000 points went from 4.00 to 3.64.
+- **NVG gave two different graphs for the same series.** `NVG().build` let
+  collinear samples see past each other while `build_windows` and the Rust
+  degree path did not. All paths now follow Lacasa et al. (2008), in which a
+  sample on the line of sight blocks. `HVG`, `NVG`, the plots, the statistics
+  and the windows take their edges from one function,
+  `core.visibility.edges.visibility_edges`. Checked against the definition on
+  tied series and against `ts2vg`.
+- **`temporal_asymmetry_index` was always zero.** It subtracted a score from
+  the same score on the reversed series, and that score does not change under
+  reversal. It is now the Jensen-Shannon divergence between the in-degree and
+  out-degree distributions, a bounded form of the measure of Lacasa et al.
+  (2012). `forward_backward_ratio` is always 1 for the same reason and is kept
+  only for compatibility.
+
+### Fixed
+- **Repeated points no longer kill the interpreter.** The `kiddo` k-d tree
+  panicked when more than 32 points shared a coordinate and the extension was
+  built with `panic = "abort"`, so
+  `build_windows(x, 256, method="recurrence")` on a quantized signal ended the
+  process. The tree is replaced by one that splits by rank, and panics now
+  unwind into Python exceptions. Column-major arrays passed to `cdist_dtw`,
+  reversed views passed to `event_sync` and NaN passed to `iaaft` aborted too.
+- `ts2net_rs.knn` padded its answer with node 0 when `k` was not below the
+  number of points. It now raises `ValueError`.
+- `false_nearest_neighbors` and `cao_e1_e2` reject non-finite series.
+- Granger causality works with statsmodels 0.15, which removed `verbose`, and
+  `load_series_from_parquet_polars` with polars 2, which removed `by`.
+- `RollingNetworkFeatureExtractor` dropped feature names it did not know
+  without saying so. It now raises `ValueError`.
+
+### Added
+- **`ts2net.window_features()`** computes nine graph features per window, ten
+  with path length, for one or many channels in a single parallel Rust call.
+  It takes NumPy, pandas, polars and Arrow input. A window with a missing
+  sample is NaN, so rows keep their place in time.
+- **`ts2net.multivariate.multichannel_visibility()`**, a visibility layer per
+  channel with average edge overlap and interlayer mutual information (Lacasa,
+  Nicosia and Latora 2015).
+- **`ts2net.multivariate.joint_recurrence()`** for any number of channels, each
+  with its own embedding, thresholded at a target recurrence rate.
+- **`ts2net.multivariate.cross_visibility()`**, the published cross-visibility
+  graph (Mehraban et al. 2013). The older `cross_visibility_graph()` places one
+  series after the other and looks across the seam, which does not measure
+  coupling. It keeps its behaviour and now says so.
+- `benchmarks/bench_visibility.py` times two checkouts against each other.
+
+### Changed
+- **`HVG` and `NVG` use the Rust core.** They previously ran numba and passed
+  every edge through NetworkX. HVG is about 100 to 200 times faster at 100,000
+  points and NVG 500 to 1,300 times faster at 10,000. See `BENCHMARKS.md`.
+- NVG searches from the higher end of each edge and skips blocks that cannot be
+  visible. Expected cost is O(n log n) on irregular series.
+- `IncrementalHVG.append` is O(1) amortized. It rescanned the whole series.
+- Long-running Rust functions release the GIL.
+
 ### Added
 - **`ts2net.reconstruct()`** -- the reconstructed state space as a first-class
   object, owning the delay-embedding convention that was previously written out

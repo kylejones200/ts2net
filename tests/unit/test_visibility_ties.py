@@ -192,22 +192,15 @@ class TestNVGTies:
         rows1, cols1, _, _ = _nvg_edges_numba(x1, weighted=False, limit=-1)
         edges1 = normalize_edges(rows1, cols1)
         
-        # The implementation checks if x[k] > y_line (strictly greater)
-        # For collinear points, x[1] = 2, line_height = 2, so 2 > 2 is False
-        # So collinear points do NOT block visibility in this implementation
-        # This is the actual behavior - document it
-        # Consecutive edges should exist
-        assert (0, 1) in edges1 and (1, 2) in edges1, "Consecutive edges should exist"
+        # Point 1 lies exactly on the line from 0 to 2, so it blocks.
+        assert edges1 == {(0, 1), (1, 2)}
         
         # Test case: [1, 1.5, 2] - point 1 is on line
         x2 = np.array([1, 1.5, 2])
         rows2, cols2, _, _ = _nvg_edges_numba(x2, weighted=False, limit=-1)
         edges2 = normalize_edges(rows2, cols2)
         
-        # The implementation uses strict > comparison, so points exactly on the line
-        # do NOT block visibility. This is the actual behavior.
-        # Consecutive edges should exist
-        assert (0, 1) in edges2 and (1, 2) in edges2, "Consecutive edges should exist"
+        assert edges2 == {(0, 1), (1, 2)}
         
         # Test case: [1, 1.6, 2] - point 1 is above line
         x3 = np.array([1, 1.6, 2])

@@ -162,6 +162,24 @@ uv pip install "ts2net[bsts]"
 
 See `examples/bsts_features.py` for complete examples.
 
+## Rolling Features
+
+`window_features` turns one or more channels into a table of graph features, one
+row per window. It reads NumPy arrays, pandas and polars frames, and Arrow
+tables.
+
+```python
+from ts2net import window_features
+
+f = window_features(df[["vibration", "pressure"]], window=256, step=64)
+f["degree_entropy"]      # (n_windows, n_channels)
+f.to_pandas()            # long form, with the sample range of each window
+```
+
+A window containing a missing sample is NaN, so row `i` always starts at sample
+`i * step`. Ask for `features=["avg_path_length", ...]` when you need path
+length. It is off by default because its cost is quadratic in the window.
+
 ## Large Series
 
 For large series, use output modes to control memory usage:
@@ -314,16 +332,16 @@ Network builders: `net_knn`, `net_enn`, `net_weighted`
 
 ## Performance
 
-With Numba (recommended):
+Visibility graphs, windows and neighbour searches run in the bundled Rust core,
+in parallel where it pays. Nothing extra to install. Median times on two cores:
 
-```bash
-pip install numba
-```
+| | 10,000 points | 100,000 points | 1,000,000 points |
+| --- | ---: | ---: | ---: |
+| HVG, noise | 0.2 ms | 2.7 ms | 32 ms |
+| NVG, noise, no limit | 1.0 ms | 11 ms | 131 ms |
+| NVG, random walk, no limit | 3.0 ms | 39 ms | 708 ms |
 
-Speedups:
-- HVG: 100x faster
-- NVG: 180x faster
-- Recurrence: 10x faster
+Method and comparison with earlier versions are in [BENCHMARKS.md](BENCHMARKS.md).
 
 ## API
 
@@ -352,7 +370,7 @@ builder.as_networkx()        # optional conversion
 - For recurrence networks, use `rule='knn'` with small `k` (10-30) instead of exact all-pairs
 
 **Slow performance:**
-- Install Numba: `uv pip install numba` or `pip install numba` (100-180x speedup for visibility graphs)
+- Check the Rust core is in use: `ts2net.core.backend.rust_available()`
 - Use `output="degrees"` if you don't need full edge lists
 - For multivariate, use `n_jobs=-1` for parallel distance computation
 

@@ -117,13 +117,11 @@ class TestEmbeddingDimensionSelectionIsScientificallyCorrect:
 
 
 class TestNeighbourQueryDimensionCeiling:
-    """`ts2net_rs.knn`/`radius` are monomorphised up to a fixed dimension.
+    """`ts2net_rs.knn`/`radius` accept dimensions up to a fixed limit.
 
-    The limit is an implementation choice, not a mathematical one: kiddo takes
-    the dimension as a const generic, so each width needs instantiating. It
-    used to sit at 6, below what this library's own embedding routines produce
-    and below what convergent cross mapping needs; it was raised to 16 when
-    those were built.
+    A policy limit: a k-d tree stops pruning well before 16 dimensions. It used
+    to sit at 6, below what this library's own embedding routines produce and
+    below what convergent cross mapping needs.
     """
 
     @pytest.mark.parametrize("dim", [1, 3, 6, 8, 12, 16])

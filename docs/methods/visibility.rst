@@ -10,17 +10,24 @@ Assumptions
 -----------
 
 - Samples are ordered and equally spaced (or treated as such).
-- Mean HVG degree ≈ 4 for i.i.d. random series (literature fixture:
-  ``hvg_mean_degree_gaussian``).
+- Visibility is strict. A sample that reaches the line of sight blocks it, so
+  repeated values block in an HVG and collinear ones in an NVG.
+- Mean HVG degree ≈ 4 for i.i.d. random series without ties (literature fixture:
+  ``hvg_mean_degree_gaussian``). Quantized data falls below 4.
 - Strictly monotone series form a consecutive chain (``hvg_monotone_edges``).
 
 Directed irreversibility
 ------------------------
 
-**Reference:** Lacasa et al. (2012) *Sci. Rep.* **2**, 378.
+**Reference:** Lacasa et al. (2012) *Eur. Phys. J. B* **85**, 217.
 
-``visibility_irreversibility()`` compares forward vs reversed visibility statistics.
-Asymmetric ramps should yield positive irreversibility scores.
+``directed_visibility_analysis().temporal_asymmetry_index`` is the divergence
+between the in-degree and out-degree distributions. It is 0 for a series that
+cannot be told from its own reverse and at most ln 2. ``window_features()``
+reports the same quantity per window as ``irreversibility``.
+
+``visibility_irreversibility()`` returns the mean imbalance of single nodes,
+which is well above 0 for reversible series too.
 
 API
 ---
@@ -28,3 +35,6 @@ API
 - :class:`ts2net.api.HVG`
 - :class:`ts2net.api.NVG`
 - :func:`ts2net.causal.visibility.visibility_irreversibility`
+- :func:`ts2net.window_features`
+- :func:`ts2net.multivariate.multichannel_visibility`
+- :func:`ts2net.multivariate.cross_visibility`

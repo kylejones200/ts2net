@@ -26,13 +26,13 @@ def nvg_edges_naive(x: np.ndarray, weighted: bool = False) -> set:
         for j in range(i + 1, n):
             # Check natural visibility
             # Line from (i, x[i]) to (j, x[j])
-            # For each k between i and j, check if point (k, x[k]) is above the line
+            # A point k on or above the line blocks it (Lacasa et al. 2008)
             visible = True
             for k in range(i + 1, j):
                 # Line equation: y = x[i] + slope * (k - i)
                 # where slope = (x[j] - x[i]) / (j - i)
                 line_height = x[i] + (x[j] - x[i]) * (k - i) / (j - i)
-                if x[k] > line_height:
+                if x[k] >= line_height:
                     visible = False
                     break
             
@@ -68,8 +68,10 @@ class TestNVGCorrectness:
     
     @pytest.mark.parametrize("n", [10, 50, 100, 200, 300])
     def test_monotone_increasing(self, n):
-        """Test strictly increasing series."""
-        x = np.linspace(0, 1, n)
+        """A straight ramp: every intermediate point is on the line, so blocks."""
+        # Integers, because linspace is only a straight line up to rounding and
+        # which side of it each point falls is then arbitrary.
+        x = np.arange(n, dtype=float)
         
         rows, cols, _, _ = _nvg_edges_numba(x, weighted=False, limit=-1)
         edges_fast = normalize_edges(rows, cols)
@@ -78,6 +80,7 @@ class TestNVGCorrectness:
         
         assert edges_fast == edges_naive, \
             f"Edge mismatch for monotone increasing n={n}"
+        assert edges_fast == {(i, i + 1) for i in range(n - 1)}
     
     @pytest.mark.parametrize("n", [10, 50, 100, 200, 300])
     def test_periodic_series(self, n):

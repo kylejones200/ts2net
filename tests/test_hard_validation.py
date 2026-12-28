@@ -75,7 +75,7 @@ def nvg_edges_naive(x: np.ndarray, limit: int = -1) -> Set[Tuple[int, int]]:
             for k in range(i + 1, j):
                 # Line equation: y = x[i] + (x[j] - x[i]) * (k - i) / (j - i)
                 line_y = x[i] + (x[j] - x[i]) * (k - i) / (j - i)
-                if x[k] > line_y:
+                if x[k] >= line_y:
                     visible = False
                     break
             

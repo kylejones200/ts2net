@@ -12,6 +12,40 @@ Key Achievements:
 - Memory footprint reduced by 1,260x vs. dense matrix approaches
 - Validated theoretical properties (HVG degree ≈ 4.0) at unprecedented scale
 
+> **These experiments predate a fix to tied values and need a rerun.** The HVG
+> solver counted edges that repeated values should have blocked, which pushed
+> the mean degree of quantized data toward 4 whatever its structure. The HVG
+> and NVG columns in `experiments/` are affected wherever readings repeat, as
+> meter readings do. A mean near 4 on such data was not evidence of
+> correctness. The solvers are now checked against the definition directly.
+
+## Visibility Solver Timings
+
+Building the graph and reading its edges as arrays, median of repeated runs on
+two cores, before and after the move to the Rust core.
+
+| Case | Series | n | Before (ms) | After (ms) | Ratio |
+| --- | --- | ---: | ---: | ---: | ---: |
+| HVG | noise | 10,000 | 21.9 | 0.22 | 100x |
+| NVG | noise | 10,000 | 735.3 | 0.96 | 763x |
+| HVG | noise | 100,000 | 548.7 | 2.72 | 201x |
+| HVG | walk | 10,000 | 22.8 | 0.26 | 88x |
+| NVG | walk | 10,000 | 3,916.9 | 2.95 | 1,329x |
+| HVG | walk | 100,000 | 591.2 | 2.89 | 205x |
+| HVG | trend | 10,000 | 23.0 | 0.23 | 101x |
+| NVG | trend | 10,000 | 767.2 | 1.43 | 537x |
+| HVG | trend | 100,000 | 264.0 | 2.42 | 109x |
+| HVG | quantized | 10,000 | 25.9 | 0.20 | 131x |
+| NVG | quantized | 10,000 | 1,377.1 | 1.53 | 899x |
+| HVG | quantized | 100,000 | 268.9 | 2.24 | 120x |
+| windows hvg 256/16 | quantized | 100,000 | 221.5 | 25.36 | 9x |
+| windows nvg 256/16 | quantized | 100,000 | 389.8 | 96.80 | 4x |
+
+NVG here has no horizon limit. The previous version was not run above 10,000
+points for NVG because of its cost, up to 3.9 s at 10,000. The current one
+takes 131 ms for a million points of noise, 708 ms for a random walk and 682 ms
+for a noisy trend. Reproduce with `benchmarks/bench_visibility.py`.
+
 ## Experiments
 
 ### 1. Morocco Smart Meter Full Resolution
