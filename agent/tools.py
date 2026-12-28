@@ -76,9 +76,13 @@ def run(arguments: dict) -> dict:
     validate_only = bool(arguments.get("validate_only"))
     if validate_only:
         command.append("--validate-only")
-    completed = subprocess.run(command, cwd=REPO, check=False, capture_output=True, text=True)
+    completed = subprocess.run(
+        command, cwd=REPO, check=False, capture_output=True, text=True
+    )
     if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout or f"exit {completed.returncode}").strip()
+        detail = (
+            completed.stderr or completed.stdout or f"exit {completed.returncode}"
+        ).strip()
         raise SystemExit(detail)
     if validate_only:
         scripts = REPO / "scripts"

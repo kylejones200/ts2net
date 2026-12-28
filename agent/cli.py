@@ -8,7 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -40,7 +40,7 @@ def tool(document: dict, name: str) -> dict:
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def venv_python() -> Path | None:
@@ -56,19 +56,49 @@ def deps(item: dict) -> list[dict]:
     for name in item.get("required_dependencies") or []:
         if name == "Python":
             found = shutil.which("python3")
-            rows.append({"name": name, "status": "available" if found else "unavailable", "detail": found or "python3"})
+            rows.append(
+                {
+                    "name": name,
+                    "status": "available" if found else "unavailable",
+                    "detail": found or "python3",
+                }
+            )
         elif name == "ts2net":
             python = venv_python()
             package = REPO / "ts2net" / "__init__.py"
             ok = python is not None and package.is_file()
-            detail = str(python) if ok else "ts2net package or its venv python is missing"
-            rows.append({"name": name, "status": "available" if ok else "unavailable", "detail": detail})
+            detail = (
+                str(python) if ok else "ts2net package or its venv python is missing"
+            )
+            rows.append(
+                {
+                    "name": name,
+                    "status": "available" if ok else "unavailable",
+                    "detail": detail,
+                }
+            )
         else:
-            rows.append({"name": name, "status": "unavailable", "detail": "not configured in this environment"})
+            rows.append(
+                {
+                    "name": name,
+                    "status": "unavailable",
+                    "detail": "not configured in this environment",
+                }
+            )
     return rows
 
 
-def envelope(document: dict, item: dict, *, status: str, started: str, result, error, audit: dict, approved: bool) -> dict:
+def envelope(
+    document: dict,
+    item: dict,
+    *,
+    status: str,
+    started: str,
+    result,
+    error,
+    audit: dict,
+    approved: bool,
+) -> dict:
     return {
         "agent": document["agent"],
         "agent_version": document["version"],
@@ -83,7 +113,10 @@ def envelope(document: dict, item: dict, *, status: str, started: str, result, e
         "error": error,
         "dependency_status": deps(item),
         "side_effect_class": item["side_effect_class"],
-        "approval": {"required": bool(item["approval_policy"].get("required")), "granted": approved},
+        "approval": {
+            "required": bool(item["approval_policy"].get("required")),
+            "granted": approved,
+        },
         "audit": audit,
     }
 
@@ -106,9 +139,13 @@ def validate(document: dict) -> list[str]:
             errors.append(f"{item.get('name')}: missing {sorted(missing)}")
         if item.get("side_effect_class") not in SIDE:
             errors.append(f"{item.get('name')}: bad side effect")
-        if not isinstance(item.get("input_schema"), dict) or "type" not in item.get("input_schema", {}):
+        if not isinstance(item.get("input_schema"), dict) or "type" not in item.get(
+            "input_schema", {}
+        ):
             errors.append(f"{item.get('name')}: input_schema")
-        if not isinstance(item.get("output_schema"), dict) or "type" not in item.get("output_schema", {}):
+        if not isinstance(item.get("output_schema"), dict) or "type" not in item.get(
+            "output_schema", {}
+        ):
             errors.append(f"{item.get('name')}: output_schema")
         if item.get("name") in names:
             errors.append(f"duplicate tool {item.get('name')}")
@@ -136,44 +173,121 @@ def parse_json(text: str):
 
 def run_tool(document: dict, item: dict, arguments: dict, approved: bool) -> int:
     started = now()
-    if item["side_effect_class"] in {"AUTHORITATIVE_WRITE", "DESTRUCTIVE"} and not approved:
+    if (
+        item["side_effect_class"] in {"AUTHORITATIVE_WRITE", "DESTRUCTIVE"}
+        and not approved
+    ):
         return emit(
-            envelope(document, item, status="error", started=started, result=None, error="approval required", audit={"executed": False, "exit_code": None, "stdout": "", "stderr": ""}, approved=False),
+            envelope(
+                document,
+                item,
+                status="error",
+                started=started,
+                result=None,
+                error="approval required",
+                audit={
+                    "executed": False,
+                    "exit_code": None,
+                    "stdout": "",
+                    "stderr": "",
+                },
+                approved=False,
+            ),
             1,
         )
     python = venv_python()
     script = ROOT / ((item.get("invoke") or {}).get("script") or "tools.py")
     if python is None or not script.is_file():
         return emit(
-            envelope(document, item, status="error", started=started, result=None, error="dependency unavailable: ts2net", audit={"executed": False, "exit_code": None, "stdout": "", "stderr": ""}, approved=approved),
+            envelope(
+                document,
+                item,
+                status="error",
+                started=started,
+                result=None,
+                error="dependency unavailable: ts2net",
+                audit={
+                    "executed": False,
+                    "exit_code": None,
+                    "stdout": "",
+                    "stderr": "",
+                },
+                approved=approved,
+            ),
             1,
         )
     command = [str(python), str(script), item["name"], json.dumps(arguments)]
-    timeout = {"FAST": 10, "NORMAL": 60, "LONG": 300, "SERVER": 10, "short": 10, "standard": 60, "long": 300}[item["timeout_class"]]
+    timeout = {
+        "FAST": 10,
+        "NORMAL": 60,
+        "LONG": 300,
+        "SERVER": 10,
+        "short": 10,
+        "standard": 60,
+        "long": 300,
+    }[item["timeout_class"]]
     env = os.environ.copy()
     env.setdefault("TMPDIR", "/Volumes/gitty-up/tmp")
-    env["PYTHONPATH"] = os.pathsep.join(part for part in [str(REPO), env.get("PYTHONPATH", "")] if part)
+    env["PYTHONPATH"] = os.pathsep.join(
+        part for part in [str(REPO), env.get("PYTHONPATH", "")] if part
+    )
     try:
-        completed = subprocess.run(command, cwd=REPO, check=False, capture_output=True, text=True, timeout=timeout, env=env)
+        completed = subprocess.run(
+            command,
+            cwd=REPO,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+        )
     except subprocess.TimeoutExpired as exc:
         return emit(
-            envelope(document, item, status="error", started=started, result=None, error="timeout", audit={"executed": True, "exit_code": None, "stdout": exc.stdout or "", "stderr": exc.stderr or "", "command": command}, approved=approved),
+            envelope(
+                document,
+                item,
+                status="error",
+                started=started,
+                result=None,
+                error="timeout",
+                audit={
+                    "executed": True,
+                    "exit_code": None,
+                    "stdout": exc.stdout or "",
+                    "stderr": exc.stderr or "",
+                    "command": command,
+                },
+                approved=approved,
+            ),
             1,
         )
     stdout = completed.stdout or ""
     stderr = completed.stderr or ""
     value = parse_json(stdout)
     status = "ok" if completed.returncode == 0 else "error"
-    error = None if completed.returncode == 0 else (stderr.strip() or stdout.strip() or f"exit {completed.returncode}")[:2000]
+    error = (
+        None
+        if completed.returncode == 0
+        else (stderr.strip() or stdout.strip() or f"exit {completed.returncode}")[:2000]
+    )
     return emit(
         envelope(
             document,
             item,
             status=status,
             started=started,
-            result={"value": value, "text": None if isinstance(value, (dict, list)) else stdout},
+            result={
+                "value": value,
+                "text": None if isinstance(value, (dict, list)) else stdout,
+            },
             error=error,
-            audit={"executed": True, "exit_code": completed.returncode, "stdout": stdout[-8000:], "stderr": stderr[-8000:], "command": command},
+            audit={
+                "executed": True,
+                "exit_code": completed.returncode,
+                "stdout": stdout[-8000:],
+                "stderr": stderr[-8000:],
+                "command": command,
+            },
             approved=approved,
         ),
         0 if completed.returncode == 0 else completed.returncode or 1,
@@ -186,22 +300,57 @@ def main(argv: list[str]) -> int:
         return 2
     command = argv[1]
     if command == "version":
-        return emit({"agent": document["agent"], "version": document["version"], "owner": document["owner"], "git_revision": document["git_revision"]})
+        return emit(
+            {
+                "agent": document["agent"],
+                "version": document["version"],
+                "owner": document["owner"],
+                "git_revision": document["git_revision"],
+            }
+        )
     if command == "capabilities":
         return emit({"agent": document["agent"], "tools": document["tools"]})
     if command == "health":
-        rows = [{"tool": item["name"], "dependencies": deps(item)} for item in document["tools"]]
+        rows = [
+            {"tool": item["name"], "dependencies": deps(item)}
+            for item in document["tools"]
+        ]
         states = []
         for row in rows:
             have = {item["status"] for item in row["dependencies"]}
-            states.append("ready" if have == {"available"} else "partial" if "available" in have else "unavailable")
-        status = "ready" if states and set(states) == {"ready"} else "partial" if "ready" in states or "partial" in states else "unavailable"
-        return emit({"agent": document["agent"], "git_revision": document["git_revision"], "status": status, "tools": rows})
+            states.append(
+                "ready"
+                if have == {"available"}
+                else "partial"
+                if "available" in have
+                else "unavailable"
+            )
+        status = (
+            "ready"
+            if states and set(states) == {"ready"}
+            else "partial"
+            if "ready" in states or "partial" in states
+            else "unavailable"
+        )
+        return emit(
+            {
+                "agent": document["agent"],
+                "git_revision": document["git_revision"],
+                "status": status,
+                "tools": rows,
+            }
+        )
     if command == "validate":
         errors = validate(document)
         if errors:
             return emit({"status": "error", "errors": errors}, 1)
-        return emit({"status": "ok", "agent": document["agent"], "tools": len(document["tools"])})
+        return emit(
+            {
+                "status": "ok",
+                "agent": document["agent"],
+                "tools": len(document["tools"]),
+            }
+        )
     if command == "run" and len(argv) >= 3:
         approved = "--approve" in argv
         raw = [item for item in argv[3:] if item != "--approve"]
