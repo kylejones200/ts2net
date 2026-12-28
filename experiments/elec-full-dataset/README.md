@@ -1,129 +1,82 @@
-# ELEC Dataset Full-Scale Analysis (283,690 Time Series)
+# ELEC full dataset
 
-## Experiment Configuration
+Visibility and transition networks for every usable monthly series in the EIA
+electricity bulk file.
 
-**Dataset:** `ELEC.parquet` (EIA US Electricity Data)
-- **Total series in file:** 593,134
-- **Valid series processed:** 283,690 (47.8% coverage)
-- **Skipped:** 309,443 (too short <50 points or constant)
-- **Series length:** 50 to 295 months (median: 98)
-- **Total data points:** 43,396,554
-- **Data type:** Monthly electricity metrics (consumption, generation, fuel types)
-- **Geography:** USA (all states)
+| | |
+| --- | --- |
+| Source | [EIA Open Data bulk download](https://www.eia.gov/opendata/bulkfiles.php), `ELEC.zip`, downloaded 2026-12-28 |
+| Lines in file | 809,159, of which 785,852 are series |
+| Series analysed | 350,053 |
+| Skipped | fewer than 50 values, constant, or a category line |
+| Data points | 53,379,671 |
+| Failures | 0 |
 
-**Methods Applied:**
-- Horizontal Visibility Graph (HVG) - O(n) stack algorithm
-- Natural Visibility Graph (NVG) - sweepline with no horizon limit
-- Transition Network (TN) - ordinal patterns (order=3)
-- Recurrence Network (RN) - **EXCLUDED** (infeasible at this scale)
+This replaces a run of 283,690 series from an earlier download. EIA revises and
+extends the file, so counts will differ again on a later one.
 
-**Processing Strategy:**
-- Stream through all 593k rows
-- Parse JSON-encoded time series on the fly
-- Process one series at a time (constant memory)
-- Save progress every 1000 series
-- Discard series data after computing metrics
-
-**Hardware:**
-- Memory: <200 MB peak (constant per series)
-- Runtime: 9.0 minutes total
-- Processing rate: 524 series/second sustained
-- Zero OOM errors
-
-## Summary Results
-
-See: `elec_full_summary_stats.csv`
-
-**Aggregate statistics across 283,690 series:**
+## Results
 
 | Metric | Mean | Std | Min | 25% | Median | 75% | Max |
-|--------|------|-----|-----|-----|--------|-----|-----|
-| n_points | 153.0 | 85.2 | 50 | 84 | 98 | 252 | 295 |
-| hvg_edges | 286.3 | 167.8 | 49 | 154 | 184 | 479 | 587 |
-| hvg_avg_degree | 3.683 | 0.302 | 1.96 | 3.64 | 3.76 | 3.88 | 4.00 |
-| nvg_edges | 601.0 | 441.9 | 49 | 234 | 424 | 853 | 7,456 |
-| nvg_avg_degree | 7.481 | 2.365 | 1.96 | 6.00 | 7.09 | 8.39 | 54.71 |
-| tn_nodes | 36.2 | 12.7 | 2 | 26 | 33 | 47 | 81 |
-| tn_edges | 63.6 | 32.6 | 1 | 39 | 57 | 93 | 142 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| n_points | 152.5 | 87.4 | 50.0 | 84.0 | 103.0 | 234.0 | 310.0 |
+| hvg_edges | 260.6 | 163.3 | 49.0 | 135.0 | 188.0 | 377.0 | 615.0 |
+| hvg_avg_degree | 3.374 | 0.537 | 1.960 | 3.217 | 3.587 | 3.747 | 3.969 |
+| nvg_edges | 604.3 | 457.0 | 49.0 | 273.0 | 421.0 | 878.0 | 8,030.0 |
+| nvg_avg_degree | 7.532 | 2.380 | 1.960 | 6.020 | 7.130 | 8.524 | 55.629 |
+| tn_nodes | 36.2 | 12.7 | 1.0 | 28.0 | 38.0 | 47.0 | 54.0 |
+| tn_edges | 63.2 | 32.5 | 1.0 | 39.0 | 57.0 | 90.0 | 146.0 |
 
-**Key observations:**
-- HVG average degree: 3.683 (close to theoretical 4.0, with some shorter series pulling it down)
-- NVG shows 2x connectivity on average vs HVG
-- Wide variability in series types (generation, consumption, different fuel types)
-- Processing efficiency: 524 series/second = ~0.002 sec per series
+`tn_avg_degree` in the per-series file counts edges in both directions.
 
-## Key Findings
+## Effect of the tie correction
 
-1. **Massive scale success**: 283,690 time series processed without memory issues
+The HVG solver used to keep edges that a repeated value should block. Running
+both solvers on this file separates that from EIA's revisions.
 
-2. **HVG degree distribution**: Peaks sharply at 4.0 for longer series, validating theory across diverse electricity metrics
+| | Earlier solver | Corrected solver |
+| --- | ---: | ---: |
+| Mean HVG degree | 3.680 | 3.374 |
+| Mean HVG maximum degree | 23.5 | 10.2 |
+| Median HVG degree, series of 200 months or more | 3.863 | 3.747 |
+| Mean NVG degree | 7.532 | 7.532 |
 
-3. **Series heterogeneity**: Dataset contains varied electricity measurements:
-   - Power generation (wind, solar, natural gas, coal, nuclear)
-   - Fuel consumption at individual plants
-   - State-level and plant-level aggregates
-   - Wide range of temporal coverage (50-295 months)
+The HVG changed in 58.6% of series and never gained an edge. The order of the
+series by mean degree changed too, with a rank correlation of 0.45 between the
+two solvers, so a ranking or a model built on the earlier HVG features should be
+rebuilt. This script always used the strict NVG kernel, whose results stand
+apart from rounding on nearly collinear points in 0.4% of series.
 
-4. **Geographic coverage**: Top states: California, Texas, New York, North Carolina, Minnesota, Florida
+The earlier write-up read a mean HVG degree near 4 as confirming the theory. The
+value 4 applies to series without ties. Much of this data is rounded or
+repeated, and it falls below 4 as it should.
 
-5. **Bimodal length distribution**: Two peaks around 90 months and 250 months, likely reflecting different reporting periods
+## Files
 
-6. **NVG outliers**: Some series reach 50+ average degree, indicating highly volatile or irregular patterns
+- `analyze_elec_full.py` runs the analysis
+- `elec_full_network_results.parquet` holds one row per series
+- `elec_full_summary_stats.csv` holds the summary
+- `elec_full_network_analysis.png` holds the figure
 
-## Visualization
+![ELEC analysis](elec_full_network_analysis.png)
 
-See: `elec_full_network_analysis.png`
+## Reproduce
 
-![ELEC Full Dataset Analysis](../elec_full_network_analysis.png)
+The script reads a Parquet file whose first column holds one line of `ELEC.txt`
+per row. `scripts/fetch.py eia-elec-bulk` in
+[kylejones200/datasets](https://github.com/kylejones200/datasets) downloads the
+source.
 
-The figure shows:
-- **Series length distribution** (top): Bimodal with peaks at ~90 and ~250 months
-- **HVG edge distribution** (top): Sharp peaks corresponding to length modes
-- **Perfect HVG scaling** (middle left): 283k series collapse onto y=2x theoretical line
-- **HVG degree histogram** (middle center): Massive peak at 4.0 validates theory at unprecedented scale
-- **NVG scaling** (middle right): More scatter, showing series-specific complexity
-- **Transition complexity** (bottom middle): TN edges increase with series length, plateau around 120 edges
-- **Geographic distribution** (bottom right): California dominates with 22k+ series
+```python
+import pyarrow as pa
+import pyarrow.parquet as pq
 
-## Performance Benchmarks
-
-**Throughput:**
-- 524 series/second sustained over 9 minutes
-- 4,814 data points/second processed
-- Zero downtime or memory issues
-
-**Scalability validation:**
-- Largest single experiment: 283,690 series
-- Memory footprint: <200 MB constant
-- Could scale to millions of series with same approach
-
-**Comparison to dense matrix approach:**
-- Dense approach: Would require 7.9 billion float64 entries (63 GB) per 88k-point series
-- Our approach: <1 MB per series regardless of length
-- **~60,000x memory improvement**
-
-## Files Generated
-
-- `elec_full_network_results.csv` - Per-series metrics (283,690 rows)
-- `elec_full_summary_stats.csv` - Aggregate statistics
-- `elec_full_network_analysis.png` - Multi-panel visualization (12 subplots)
-- `analyze_elec_full.py` - Full analysis script with streaming configuration
-
-## Reproducibility
-
-**Note:** This experiment was run on a specific experimental setup. The script references data files and paths from that environment. To reproduce:
-
-1. Ensure `ts2net` is installed with all dependencies
-2. Provide the ELEC dataset (EIA US Electricity Data, 593,134 time series)
-3. Update paths in the script as needed
-4. Run the analysis:
-
-```bash
-cd experiments/elec-full-dataset
-python analyze_elec_full.py
+lines = open("ELEC.txt", encoding="utf-8").read().splitlines()
+pq.write_table(pa.table({"json": lines}), "ELEC.parquet")
 ```
 
-**Runtime:** 9 minutes on standard laptop (2025)
+```bash
+ELEC_DATA_PATH=ELEC.parquet python analyze_elec_full.py
+```
 
-**Source:** ELEC.parquet (EIA US Electricity Data, 593,134 time series) - dataset path needs to be configured in script
-
+The run took 16 minutes on two cores, most of it parsing and transition networks.

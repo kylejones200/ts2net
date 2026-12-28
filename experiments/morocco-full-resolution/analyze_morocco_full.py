@@ -55,11 +55,7 @@ def compute_metrics_from_edges(edges, n_nodes):
         }
     
     # Compute degree vector directly from edges
-    degrees = np.zeros(n_nodes, dtype=np.int64)
-    for edge in edges:
-        i, j = edge[0], edge[1]
-        degrees[i] += 1
-        degrees[j] += 1
+    degrees = np.bincount(np.asarray(edges).ravel(), minlength=n_nodes)
     
     return {
         'degrees': degrees,
@@ -196,7 +192,7 @@ for zone, x in data_full.items():
     transition_results[zone] = {
         'degrees': degrees,
         'n_nodes': tn.n_nodes,
-        'n_edges': int(np.sum(degrees)),
+        'n_edges': tn.n_edges,
         'avg_degree': np.mean(degrees) if len(degrees) > 0 else 0,
         'degree_std': np.std(degrees) if len(degrees) > 0 else 0,
         'max_degree': int(np.max(degrees)) if len(degrees) > 0 else 0,

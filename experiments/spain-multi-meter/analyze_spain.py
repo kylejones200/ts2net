@@ -83,11 +83,7 @@ results = []
 
 def compute_degrees_from_edges(edges, n_nodes):
     """Compute degrees without dense matrix."""
-    degrees = np.zeros(n_nodes, dtype=np.int64)
-    for edge in edges:
-        i, j = edge[0], edge[1]
-        degrees[i] += 1
-        degrees[j] += 1
+    degrees = np.bincount(np.asarray(edges).ravel(), minlength=n_nodes)
     return degrees
 
 
@@ -115,48 +111,29 @@ for meter_id in tqdm(top_meters, desc="Processing meters"):
     }
     
     # HVG
-    try:
-        edges_hvg = hvg_edges(x)
-        degrees_hvg = compute_degrees_from_edges(edges_hvg, n)
-        result['hvg_edges'] = len(edges_hvg)
-        result['hvg_avg_degree'] = np.mean(degrees_hvg)
-        result['hvg_max_degree'] = int(np.max(degrees_hvg))
-        del edges_hvg
-    except Exception as e:
-        logger.info(f"  HVG failed for {meter_id}: {e}")
-        result['hvg_edges'] = 0
-        result['hvg_avg_degree'] = 0
-        result['hvg_max_degree'] = 0
+    edges_hvg = hvg_edges(x)
+    degrees_hvg = compute_degrees_from_edges(edges_hvg, n)
+    result['hvg_edges'] = len(edges_hvg)
+    result['hvg_avg_degree'] = np.mean(degrees_hvg)
+    result['hvg_max_degree'] = int(np.max(degrees_hvg))
+    del edges_hvg
     
     # NVG with horizon limit
-    try:
-        # Note: Current Rust NVG doesn't have limit param exposed yet
-        # For now, use regular NVG on resampled data
-        edges_nvg = nvg_edges_sweepline(x)
-        degrees_nvg = compute_degrees_from_edges(edges_nvg, n)
-        result['nvg_edges'] = len(edges_nvg)
-        result['nvg_avg_degree'] = np.mean(degrees_nvg)
-        result['nvg_max_degree'] = int(np.max(degrees_nvg))
-        del edges_nvg
-    except Exception as e:
-        logger.info(f"  NVG failed for {meter_id}: {e}")
-        result['nvg_edges'] = 0
-        result['nvg_avg_degree'] = 0
-        result['nvg_max_degree'] = 0
+    # Note: Current Rust NVG doesn't have limit param exposed yet
+    # For now, use regular NVG on resampled data
+    edges_nvg = nvg_edges_sweepline(x)
+    degrees_nvg = compute_degrees_from_edges(edges_nvg, n)
+    result['nvg_edges'] = len(edges_nvg)
+    result['nvg_avg_degree'] = np.mean(degrees_nvg)
+    result['nvg_max_degree'] = int(np.max(degrees_nvg))
+    del edges_nvg
     
     # Transition Network
-    try:
-        tn = TransitionNetwork(symbolizer='ordinal', order=3, only_degrees=True)
-        tn.build(x)
-        degrees_tn = tn.degree_sequence()
-        result['tn_nodes'] = tn.n_nodes
-        result['tn_edges'] = int(np.sum(degrees_tn))
-        result['tn_avg_degree'] = np.mean(degrees_tn) if len(degrees_tn) > 0 else 0
-    except Exception as e:
-        logger.info(f"  TN failed for {meter_id}: {e}")
-        result['tn_nodes'] = 0
-        result['tn_edges'] = 0
-        result['tn_avg_degree'] = 0
+    tn = TransitionNetwork(symbolizer='ordinal', order=3, only_degrees=True)
+    tn.build(x)
+    result['tn_nodes'] = tn.n_nodes
+    result['tn_edges'] = tn.n_edges
+    result['tn_avg_degree'] = 2 * tn.n_edges / tn.n_nodes
     
     results.append(result)
 

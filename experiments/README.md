@@ -7,7 +7,7 @@ This directory contains evidence from large-scale experiments demonstrating ts2n
 These experiments validate ts2net's capability to handle:
 - Single large time series (88k+ points)
 - Multi-series analysis (50+ series)
-- Extreme-scale batch processing (283k+ series, 43M+ data points)
+- Extreme-scale batch processing (350k series, 53M data points)
 
 All experiments achieved:
 - Zero Out-of-Memory failures
@@ -25,7 +25,7 @@ Single large time series analysis (88,890 points × 9 zones).
 **Key Results:**
 - 2.5 minutes runtime
 - <50 MB peak memory
-- HVG degree = 3.999 (validates theoretical 4.0)
+- HVG degree awaiting a rerun, see `BENCHMARKS.md`
 
 ### 2. Spain Multi-Meter
 **Directory:** `spain-multi-meter/`
@@ -39,12 +39,11 @@ Multi-series analysis (50 meters, 2.3M total points).
 ### 3. ELEC Full Dataset
 **Directory:** `elec-full-dataset/`
 
-Extreme-scale batch processing (283,690 series, 43.4M points).
+Extreme-scale batch processing (350,053 series, 53.4M points).
 
 **Key Results:**
-- 9 minutes runtime
-- 524 series/second processing rate
-- <200 MB constant memory footprint
+- 16 minutes runtime on two cores
+- Mean HVG degree 3.374, corrected for tied values
 
 ## File Structure
 
@@ -88,9 +87,9 @@ Each experiment demonstrates different aspects of scalability:
 
 | Experiment | Series | Points | Runtime | Memory | Key Metric |
 |------------|--------|--------|---------|--------|------------|
-| Morocco | 9 zones | 800k | 2.5 min | <50 MB | HVG deg = 3.999 |
+| Morocco | 9 zones | 800k | 2.5 min | <50 MB | rerun pending |
 | Spain | 50 meters | 2.3M | 42 sec | <100 MB | NVG deg range: 4.95-22.17 |
-| ELEC | 283,690 | 43.4M | 9 min | <200 MB | 524 series/sec |
+| ELEC | 350,053 | 53.4M | 16 min | not measured | HVG deg = 3.374 |
 
 ## Related Documentation
 

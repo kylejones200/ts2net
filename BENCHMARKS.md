@@ -4,7 +4,7 @@ This document summarizes large-scale experiments demonstrating ts2net's capabili
 
 ## Overview
 
-These experiments validate ts2net's performance and memory efficiency on datasets ranging from single large time series (88k+ points) to massive multi-series analysis (283k+ series, 43M+ data points).
+These experiments validate ts2net's performance and memory efficiency on datasets ranging from single large time series (88k+ points) to multi-series analysis (350k series, 53M data points).
 
 Key Achievements:
 - Zero Out-of-Memory failures across all experiments
@@ -12,16 +12,32 @@ Key Achievements:
 - Memory footprint reduced by 1,260x vs. dense matrix approaches
 - Validated theoretical properties (HVG degree ≈ 4.0) at unprecedented scale
 
-> **These experiments predate a fix to tied values and need a rerun.** The HVG
-> solver counted edges that repeated values should have blocked, which pushed
-> the mean degree of quantized data toward 4 whatever its structure. The HVG
-> and NVG columns in `experiments/` are affected wherever readings repeat, as
-> meter readings do. A mean near 4 on such data was not evidence of
-> correctness. The Morocco recurrence columns were computed without the embedding
-> they name. The solvers are now checked against the definition directly.
+> **Morocco and Spain need a rerun. ELEC has had one.** The HVG solver kept
+> edges that repeated values should block, which pushed the mean degree of
+> quantized data toward 4 whatever its structure. Treat the HVG columns for
+> Morocco and Spain as unreliable, along with Morocco's recurrence columns,
+> which were computed without the embedding they name. Transition edge counts
+> in both are double the true number. The NVG columns are sound, because these
+> scripts called a kernel that was already strict.
 >
-> To rerun, set `MOROCCO_DATA_PATH`, `SPAIN_DATA_PATH` or `ELEC_DATA_PATH` and
-> run the `analyze_*.py` script in each experiment folder.
+> To rerun, set `MOROCCO_DATA_PATH` or `SPAIN_DATA_PATH` and run the
+> `analyze_*.py` script in the experiment folder.
+
+## Effect of the Tie Correction on Real Data
+
+Mean degree under the earlier and corrected builders, same data.
+
+| Data | HVG before | HVG after | NVG before | NVG after |
+| --- | ---: | ---: | ---: | ---: |
+| EIA electricity, 350,053 monthly series | 3.680 | 3.374 | n/a | 7.532 |
+| North Dakota wells, monthly oil, 500 wells | 3.567 | 3.470 | 11.029 | 10.182 |
+| North Dakota wells, days on production, 500 wells | 3.163 | 2.973 | 20.778 | 3.795 |
+| ERCOT demand-side load, 15-minute, 1,727 points | 3.860 | 3.767 | 27.109 | 27.041 |
+| Morocco daily load, 619 points, no repeated values | 3.990 | 3.990 | 8.262 | 8.262 |
+
+The last four come from
+[kylejones200/datasets](https://github.com/kylejones200/datasets). NVG was not
+run through the earlier builder for the EIA file.
 
 ## Visibility Solver Timings
 
@@ -105,28 +121,16 @@ Files:
 Location: `experiments/elec-full-dataset/`
 
 Dataset:
-- 593,134 time series in source (EIA US Electricity Data)
-- 283,690 valid series processed (47.8% coverage)
-- 43.4 million total data points
-- Series length: 50 to 295 months (median: 98)
+- EIA electricity bulk file downloaded 2026-12-28, 785,852 series
+- 350,053 series analysed, 53.4 million data points
+- Series length: 50 to 310 months (median 103)
 
 Results:
-- Runtime: 9 minutes total
-- Memory: <200 MB peak (constant per series)
-- Processing rate: 524 series/second sustained
-- Zero OOM errors
+- Runtime: 16 minutes on two cores, no failures
+- Mean HVG degree 3.374, below 4 because much of the data is rounded or repeated
+- Mean NVG degree 7.532
 
-Key Findings:
-1. HVG degree distribution peaks sharply at 4.0 for longer series, validating theory across 283k diverse electricity metrics
-2. Dataset contains varied measurements: power generation (wind, solar, natural gas, coal, nuclear), fuel consumption, state-level and plant-level aggregates
-3. Geographic coverage spans all US states (California dominates with 22k+ series)
-
-Files:
-- `README.md` - Complete experiment documentation
-- `elec_full_network_results.csv` - Per-series metrics (283,690 rows × 15 columns, 73 MB)
-- `elec_full_summary_stats.csv` - Aggregate statistics
-- `elec_full_network_analysis.png` - 12-panel visualization
-- `analyze_elec_full.py` - Streaming analysis script
+See `experiments/elec-full-dataset/README.md`.
 
 ---
 
@@ -136,7 +140,7 @@ Files:
 |------------|--------------|--------------|---------|-------------|------|
 | Morocco | 9 zones | 800k | 2.5 min | <50 MB | - |
 | Spain | 50 meters | 2.3M | 42 sec | <100 MB | 1.2 series/sec |
-| ELEC | 283,690 | 43.4M | 9 min | <200 MB | 524 series/sec |
+| ELEC | 350,053 | 53.4M | 16 min | not measured | 373 series/sec |
 
 ### Method Performance
 
@@ -178,16 +182,12 @@ Improvement: 1,260x memory reduction (63 GB → 50 MB)
 
 ### HVG Theoretical Property Validation
 
-The Horizontal Visibility Graph (HVG) has a well-known theoretical property: for typical time series, the average degree converges to 4.0 as series length increases.
+The mean degree of an HVG approaches 4 for long random series without repeated
+values. The solver gives 3.999 for 88,000 Gaussian samples.
 
-Validation across experiments:
-- Morocco (88k points): Average degree = 3.999 across 9 zones
-- Spain (2.3M points): Average degree = 3.99 across 50 meters  
-- ELEC (283k series): Degree distribution peaks at 4.0 for longer series
-
-This validates both:
-1. The correctness of ts2net's HVG implementation
-2. The theoretical property holds at unprecedented scale
+That check alone cannot validate a solver, because the earlier one passed it
+while mishandling ties. The test suite compares every backend with the published
+inequality on tied series, and the solvers matched `ts2vg` on 96 further graphs.
 
 ### Linear Scaling Validation
 

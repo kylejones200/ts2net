@@ -56,17 +56,15 @@ logger.info("\n2. Processing ALL time series...")
 logger.info("="*80)
 
 results = []
+samples = []  # ten series kept for the figure, by reservoir sampling
+sampler = np.random.default_rng(0)
 skipped_count = 0
 error_count = 0
 start_time = time.time()
 
 def compute_degrees_from_edges(edges, n_nodes):
     """Compute degrees without dense matrix."""
-    degrees = np.zeros(n_nodes, dtype=np.int64)
-    for edge in edges:
-        i, j = edge[0], edge[1]
-        degrees[i] += 1
-        degrees[j] += 1
+    degrees = np.bincount(np.asarray(edges).ravel(), minlength=n_nodes)
     return degrees
 
 
@@ -121,46 +119,35 @@ for idx, row in tqdm(df.iterrows(), total=len(df), desc="Processing series"):
         }
         
         # HVG
-        try:
-            edges_hvg = hvg_edges(x)
-            degrees_hvg = compute_degrees_from_edges(edges_hvg, n)
-            result['hvg_edges'] = int(len(edges_hvg))
-            result['hvg_avg_degree'] = float(np.mean(degrees_hvg))
-            result['hvg_max_degree'] = int(np.max(degrees_hvg))
-            del edges_hvg, degrees_hvg
-        except Exception as e:
-            result['hvg_edges'] = 0
-            result['hvg_avg_degree'] = 0.0
-            result['hvg_max_degree'] = 0
+        edges_hvg = hvg_edges(x)
+        degrees_hvg = compute_degrees_from_edges(edges_hvg, n)
+        result['hvg_edges'] = int(len(edges_hvg))
+        result['hvg_avg_degree'] = float(np.mean(degrees_hvg))
+        result['hvg_max_degree'] = int(np.max(degrees_hvg))
+        del edges_hvg, degrees_hvg
         
         # NVG
-        try:
-            edges_nvg = nvg_edges_sweepline(x)
-            degrees_nvg = compute_degrees_from_edges(edges_nvg, n)
-            result['nvg_edges'] = int(len(edges_nvg))
-            result['nvg_avg_degree'] = float(np.mean(degrees_nvg))
-            result['nvg_max_degree'] = int(np.max(degrees_nvg))
-            del edges_nvg, degrees_nvg
-        except Exception as e:
-            result['nvg_edges'] = 0
-            result['nvg_avg_degree'] = 0.0
-            result['nvg_max_degree'] = 0
+        edges_nvg = nvg_edges_sweepline(x)
+        degrees_nvg = compute_degrees_from_edges(edges_nvg, n)
+        result['nvg_edges'] = int(len(edges_nvg))
+        result['nvg_avg_degree'] = float(np.mean(degrees_nvg))
+        result['nvg_max_degree'] = int(np.max(degrees_nvg))
+        del edges_nvg, degrees_nvg
         
         # Transition Network
-        try:
-            tn = TransitionNetwork(symbolizer='ordinal', order=3, only_degrees=True)
-            tn.build(x)
-            degrees_tn = tn.degree_sequence()
-            result['tn_nodes'] = int(tn.n_nodes)
-            result['tn_edges'] = int(np.sum(degrees_tn)) // 2
-            result['tn_avg_degree'] = float(np.mean(degrees_tn)) if len(degrees_tn) > 0 else 0.0
-            del tn, degrees_tn
-        except Exception as e:
-            result['tn_nodes'] = 0
-            result['tn_edges'] = 0
-            result['tn_avg_degree'] = 0.0
+        tn = TransitionNetwork(symbolizer='ordinal', order=3, only_degrees=True)
+        tn.build(x)
+        result['tn_nodes'] = int(tn.n_nodes)
+        result['tn_edges'] = int(tn.n_edges)
+        result['tn_avg_degree'] = 2 * tn.n_edges / tn.n_nodes
+        del tn
         
         results.append(result)
+
+        # Each valid series is equally likely to end up in the sample.
+        slot = len(samples) if len(samples) < 10 else sampler.integers(len(results))
+        if slot < 10:
+            samples[slot:slot + 1] = [x[::-1]]  # the file lists newest first
         
         # Save progress periodically
         if len(results) % SAVE_EVERY == 0:
@@ -176,6 +163,8 @@ for idx, row in tqdm(df.iterrows(), total=len(df), desc="Processing series"):
             
     except Exception as e:
         error_count += 1
+        if error_count <= 5:
+            logger.info(f"  Row {idx} failed: {e!r}")
         continue
 
 
@@ -204,8 +193,8 @@ logger.info(results_df[['n_points', 'hvg_edges', 'hvg_avg_degree',
                   'nvg_edges', 'nvg_avg_degree', 'tn_edges']].describe())
 
 # Save detailed results
-output_path = f'{OUTPUT_DIR}/elec_full_network_results.csv'
-results_df.to_csv(output_path, index=False)
+output_path = f'{OUTPUT_DIR}/elec_full_network_results.parquet'
+results_df.to_parquet(output_path, index=False, compression='zstd')
 logger.info(f"\nDetailed results saved to: {output_path}")
 
 # Save summary stats
@@ -225,14 +214,11 @@ fig = plt.figure(figsize=(20, 14))
 
 # 4.1 Sample time series (random sample)
 ax1 = plt.subplot(3, 4, 1)
-sample_indices = np.random.choice(len(results_df), min(10, len(results_df)), replace=False)
-for idx in sample_indices:
-    row = results_df.iloc[idx]
-    # Just show synthetic data for visualization since we don't store the full series
-    plt.plot(np.random.randn(10).cumsum(), alpha=0.5, linewidth=0.7)
-plt.xlabel('Time Index')
-plt.ylabel('Value')
-plt.title(f'Sample Series (n={len(sample_indices)})')
+for x in samples:
+    plt.plot((x - x.mean()) / x.std(), alpha=0.6, linewidth=0.7)
+plt.xlabel('Month of series')
+plt.ylabel('Standardized value')
+plt.title(f'Random Sample of {len(samples)} Series')
 plt.grid(True, alpha=0.3)
 
 # 4.2 Series length distribution
@@ -361,14 +347,14 @@ logger.info(f"  Average processing rate: {len(results_df)/elapsed:.1f} series/se
 logger.info(f"\nNetwork Properties Across {len(results_df):,} Series:")
 logger.info(f"  Series length: {results_df['n_points'].min()}-{results_df['n_points'].max()} (median={results_df['n_points'].median():.0f})")
 logger.info(f"  HVG edges: {results_df['hvg_edges'].mean():.0f} ± {results_df['hvg_edges'].std():.0f}")
-logger.info(f"  HVG avg degree: {results_df['hvg_avg_degree'].mean():.3f} (theoretical=4.0)")
+logger.info(f"  HVG avg degree: {results_df['hvg_avg_degree'].mean():.3f}")
 logger.info(f"  NVG edges: {results_df['nvg_edges'].mean():.0f} ± {results_df['nvg_edges'].std():.0f}")
 logger.info(f"  NVG avg degree: {results_df['nvg_avg_degree'].mean():.3f}")
 logger.info(f"  TN nodes: {results_df['tn_nodes'].mean():.0f} ± {results_df['tn_nodes'].std():.0f}")
 logger.info(f"  TN edges: {results_df['tn_edges'].mean():.0f} ± {results_df['tn_edges'].std():.0f}")
 
 logger.info("\nFiles generated:")
-logger.info(f"  - {OUTPUT_DIR}/elec_full_network_results.csv ({len(results_df):,} rows)")
+logger.info(f"  - {OUTPUT_DIR}/elec_full_network_results.parquet ({len(results_df):,} rows)")
 logger.info(f"  - {OUTPUT_DIR}/elec_full_summary_stats.csv")
 logger.info(f"  - {OUTPUT_DIR}/elec_full_network_analysis.png")
 logger.info("\n" + "="*80)
