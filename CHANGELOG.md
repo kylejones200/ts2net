@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-28
+
+The first release on PyPI that can be imported. It also changes results for
+data with repeated values. Read "Fixed (these change results)" before comparing
+with earlier numbers.
+
+### Fixed (packaging)
+- **`pip install ts2net` now installs `ts2net`.** Every file published from
+  0.7.0 to 0.9.0 held only the compiled extension, so `import ts2net` raised
+  `ModuleNotFoundError`. Each wheel, and a build from the source archive, is
+  now installed into an empty environment and run before anything is published.
+
 ### Fixed (these change results)
 - **HVG was wrong whenever values repeat.** An intermediate sample equal to the
   lower end did not block, against the documented rule and Luque et al. (2009).
@@ -508,7 +520,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project structure optimized for distribution
 - Documentation setup with Sphinx
 
-[Unreleased]: https://github.com/kylejones200/ts2net/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/kylejones200/ts2net/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/kylejones200/ts2net/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/kylejones200/ts2net/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/kylejones200/ts2net/releases/tag/v0.8.0
 

@@ -28,7 +28,7 @@ from .state import reconstruct as reconstruct
 from .ccm import ccm as ccm
 from .ccm import ccm_test as ccm_test
 
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 
 __all__ = [
     'Graph',

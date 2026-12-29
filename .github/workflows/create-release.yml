@@ -23,7 +23,8 @@ jobs:
       - name: Extract release notes from CHANGELOG
         run: |
           VERSION="${GITHUB_REF#refs/tags/v}"
-          awk "/^## \[$VERSION\]/,/^## \[/" CHANGELOG.md | sed '$d' | tail -n +2 > release_notes.txt || echo "Release $VERSION" > release_notes.txt
+          awk -v head="## [$VERSION]" 'index($0, "## [") == 1 { on = index($0, head) == 1; next } /^\[.*\]: http/ { on = 0 } on' CHANGELOG.md > release_notes.txt
+          test -s release_notes.txt
       
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v1
