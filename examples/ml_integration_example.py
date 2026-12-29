@@ -1,8 +1,8 @@
 """
 ML integration example (horizon 0.7).
 
-Demonstrates rolling network features, feature selection, baseline
-comparison, and optional PyG/DGL export.
+Demonstrates rolling network features, feature selection and baseline
+comparison.
 
 Run:
     python examples/ml_integration_example.py
@@ -21,7 +21,7 @@ from sklearn.model_selection import cross_val_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from ts2net import HVG, NetworkFeatureExtractor
+from ts2net import NetworkFeatureExtractor
 from ts2net.sklearn import (
     RollingNetworkFeatureExtractor,
     NetworkFeatureSelector,
@@ -107,28 +107,6 @@ def main():
     )
     print(df.head(3).to_string())
     print(f"Metadata: {df.attrs.get('ts2net', {})}")
-
-    print()
-    print("=" * 60)
-    print("PyG / DGL export (optional)")
-    print("=" * 60)
-    try:
-        from ts2net.ml import to_pyg_data
-
-        hvg = HVG().build(X[0])
-        data = to_pyg_data(hvg._graph, y=int(y[0]))
-        print(f"PyG Data: {data.num_nodes} nodes, {data.num_edges} edges")
-    except ImportError:
-        print("PyG not installed — pip install ts2net[pyg]")
-
-    try:
-        from ts2net.ml import to_dgl_graph
-
-        hvg = HVG().build(X[1])
-        g = to_dgl_graph(hvg._graph)
-        print(f"DGL graph: {g.num_nodes()} nodes, {g.num_edges()} edges")
-    except ImportError:
-        print("DGL not installed — pip install ts2net[dgl]")
 
 
 if __name__ == "__main__":

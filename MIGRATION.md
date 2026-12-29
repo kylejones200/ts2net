@@ -54,8 +54,6 @@ or pass explicitly. If Rust is unavailable, `auto` falls back with a warning.
 Install feature groups explicitly:
 
 ```bash
-pip install 'ts2net[sindy]'      # PySINDy dynamics
-pip install 'ts2net[ml]'         # sklearn + PyG helpers
 pip install 'ts2net[pipeline]'   # YAML CLI
 ```
 
@@ -72,7 +70,19 @@ before, so code that passes them gets a different network with
 `(m - 1) * tau` fewer nodes. Drop `m` to keep the old one. Pipelines with
 `m: 3`, such as `configs/morocco_zones.yaml`, are affected.
 
-No other changes to core builders are planned. Experimental modules (pipeline YAML, neural inference)
+PyTorch, CuPy, Dask, Ray and PySINDy are no longer used, and what needed them is
+gone.
+
+| Removed | Instead |
+| --- | --- |
+| `NeuralNetworkInference`, `temporal_cnn_embeddings` | Nothing. The first never learned from the data and the second never trained |
+| `to_pyg_data`, `to_dgl_graph` | `edges` of any builder, see `docs/comparisons.md` |
+| `ts_dist(device="gpu")` | `ts_dist(n_jobs=-1)` |
+| `executor="dask"` or `"ray"`, `ts2net.distributed` | `n_jobs=-1`, or `ts_dist_part()` run on several machines |
+| `SINDySpec(backend=..., optimizer=...)` | Drop them, there is one implementation |
+| `SINDyResult.model`, `.backend_used` | `predict()`, `jacobian()` and `simulate()` on the result |
+
+No other changes to core builders are planned. Experimental modules (pipeline YAML, SINDy, causal analysis)
 may rename parameters; check CHANGELOG before upgrading minors.
 
 ## Upgrading from v0.8.x or earlier

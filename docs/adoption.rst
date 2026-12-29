@@ -14,7 +14,7 @@ Comparisons
 -----------
 
 See ``docs/comparisons.md`` for ts2net vs NetworkX, tsfresh, matrix profile,
-and PyG/DGL integration patterns.
+and graph neural network libraries.
 
 API stability
 -------------

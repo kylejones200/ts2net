@@ -94,28 +94,6 @@ def main():
     print(f"  Mean avg_degree: {np.nanmean(stats['avg_degree']):.2f}")
 
     print()
-    print("=" * 60)
-    print("Distributed executors (CPU-local, no GPU required)")
-    print("=" * 60)
-    try:
-        dask_stats = build_windows(
-            x[:5000], window=48, step=24, method="hvg", executor="dask"
-        )
-        print(f"  Dask: {len(dask_stats['n_edges'])} windows")
-    except ImportError as exc:
-        print(f"  Dask skipped: {exc}")
-
-    try:
-        import ray  # noqa: F401
-
-        ray_stats = build_windows(
-            x[:5000], window=48, step=24, method="hvg", executor="ray"
-        )
-        print(f"  Ray:  {len(ray_stats['n_edges'])} windows")
-    except ImportError:
-        print("  Ray skipped: pip install 'ts2net[distributed]'")
-
-    print()
     print(f"Registered contracts: {', '.join(sorted(list_performance_contracts()))}")
 
 

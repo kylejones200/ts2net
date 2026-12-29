@@ -19,7 +19,21 @@ with earlier numbers.
   `ModuleNotFoundError`. Each wheel, and a build from the source archive, is
   now installed into an empty environment and run before anything is published.
 
+### Removed (dependencies)
+- **PyTorch, CuPy, Dask, Ray, PySINDy and DGL**, with the extras `cnn`, `gpu`,
+  `ml`, `pyg`, `dgl`, `distributed` and `sindy`. See `MIGRATION.md` for what to
+  use instead.
+  - `NeuralNetworkInference` cut the gradient before its simulation, so the
+    data never influenced the network it returned.
+  - `temporal_cnn_embeddings` returned the output of an untrained network.
+  - The PyG and DGL exporters, GPU correlation, the Dask and Ray executors and
+    `ts2net.distributed` are gone.
+
 ### Fixed (these change results)
+- **`fit_sindy` returned all zeros for uneven sampling and for Unix
+  timestamps**, without a warning. Any increasing times now work. The last
+  samples of an evenly spaced record were also differentiated from the wrong
+  neighbours. Fits agree with PySINDy to 1e-10 on three known systems.
 - **HVG was wrong whenever values repeat.** An intermediate sample equal to the
   lower end did not block, against the documented rule and Luque et al. (2009).
   `HVG().build([1, 1, 2])` returned the edge `(0, 2)`. The numba and Rust
@@ -103,6 +117,8 @@ with earlier numbers.
   without saying so. It now raises `ValueError`.
 
 ### Added
+- `SINDyResult.predict()`, `jacobian()` and `simulate()` work on every fit.
+  `sindy_jacobian_network` used to fail with the Rust backend.
 - **`ts2net.window_features()`** computes nine graph features per window, ten
   with path length, for one or many channels in a single parallel Rust call.
   It takes NumPy, pandas, polars and Arrow input. A window with a missing
@@ -132,6 +148,11 @@ with earlier numbers.
   the old solver against a range that output had suggested.
 
 ### Changed
+- **`import ts2net` takes about half a second**, down from 2.5. Names load when
+  first used.
+- Causal analysis moved from the stable to the experimental tier until its
+  results have been checked the way the visibility graphs were.
+- `ts_dist(method="dtw")` rejects options it does not know.
 - Recurrence networks come from one Rust kernel for all three metrics.
 - **`HVG` and `NVG` use the Rust core.** They previously ran numba and passed
   every edge through NetworkX. HVG is about 100 to 200 times faster at 100,000

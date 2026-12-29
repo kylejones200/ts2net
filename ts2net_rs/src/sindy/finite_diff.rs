@@ -1,4 +1,4 @@
-//! Finite-difference time derivatives (PySINDy-compatible for uniform grids).
+//! Finite-difference time derivatives on uniform and irregular grids.
 
 use ndarray::{Array1, Array2, Axis};
 
@@ -132,25 +132,54 @@ fn is_uniform(t: &[f64]) -> Option<f64> {
         return None;
     }
     let dt = t[1] - t[0];
-    if t.windows(2).all(|w| (w[1] - w[0] - dt).abs() < 1e-10) {
+    let slack = 1e-9 * dt.abs();
+    if t.windows(2).all(|w| (w[1] - w[0] - dt).abs() <= slack) {
         Some(dt)
     } else {
         None
     }
 }
 
+/// Derivatives where sample times are uneven. Each sample gets the weights of
+/// the polynomial through its nearest `order + 1` samples.
+fn irregular_difference(x: &Array2<f64>, t: &[f64], order: usize) -> Array2<f64> {
+    let (n_time, n_vars) = x.dim();
+    let width = n_stencil(order).min(n_time);
+    let mut x_dot = Array2::<f64>::zeros((n_time, n_vars));
+    for i in 0..n_time {
+        let start = i.saturating_sub((width - 1) / 2).min(n_time - width);
+        // Offsets are scaled so that the system stays well conditioned for
+        // any unit of time.
+        let scale = (t[start + width - 1] - t[start]) / (width - 1) as f64;
+        let offset: Vec<f64> = (start..start + width).map(|j| (t[j] - t[i]) / scale).collect();
+        let system: Vec<Vec<f64>> = (0..width)
+            .map(|power| offset.iter().map(|d| d.powi(power as i32)).collect())
+            .collect();
+        let mut rhs = vec![0.0; width];
+        rhs[1] = 1.0;
+        let weight = solve_linear(&system, &rhs);
+        for v in 0..n_vars {
+            let slope: f64 = (0..width).map(|j| weight[j] * x[[start + j, v]]).sum();
+            x_dot[[i, v]] = slope / scale;
+        }
+    }
+    x_dot
+}
+
 /// Differentiate ``x`` (n_time × n_vars) along time.
+///
+/// NaN throughout when there are fewer samples than the stencil needs.
 pub fn finite_difference(x: &Array2<f64>, t: &[f64], order: usize) -> Array2<f64> {
     let n_time = x.nrows();
     let n_vars = x.ncols();
     let mut x_dot = Array2::<f64>::from_elem((n_time, n_vars), f64::NAN);
-    if n_time < 2 {
+    if order == 0 || n_time < n_stencil(order) {
         return x_dot;
     }
 
     let dt = match is_uniform(t) {
         Some(dt) if dt.abs() > 0.0 => dt,
-        _ => return x_dot,
+        _ => return irregular_difference(x, t, order),
     };
 
     let n_st = n_stencil(order);
@@ -210,7 +239,7 @@ pub fn finite_difference(x: &Array2<f64>, t: &[f64], order: usize) -> Array2<f64
         for v in 0..n_vars {
             let mut val = 0.0;
             for j in 0..nf {
-                let idx = py_index(n_time, tinds[b] + stencil_inds[j][b]);
+                let idx = py_index(n_time, stencil_inds[j][b]);
                 val += bound_coeffs[[b, j]] * x[[idx, v]];
             }
             x_dot[[row, v]] = val;
@@ -259,6 +288,40 @@ mod tests {
         assert!((c[0] + 39.5).abs() < 1e-6, "c0={}", c[0]);
         assert!(c[1].abs() < 1e-6, "c1={}", c[1]);
         assert!((c[2] - 39.5).abs() < 1e-6, "c2={} full={:?}", c[2], c.to_vec());
+    }
+
+    #[test]
+    fn irregular_times_are_exact_for_polynomials_of_the_stencil_degree() {
+        // Large times would lose the uniform-grid test and ruin the powers.
+        for origin in [0.0, 1.7e9] {
+            let u = [0.0, 0.25, 0.375, 1.0, 1.125, 2.0, 2.5];
+            let t: Vec<f64> = u.iter().map(|v| origin + v).collect();
+            for order in 1..=4 {
+                let x = Array2::from_shape_fn((u.len(), 1), |(i, _)| u[i].powi(order as i32));
+                let d = finite_difference(&x, &t, order);
+                for i in 0..u.len() {
+                    let truth = order as f64 * u[i].powi(order as i32 - 1);
+                    assert!((d[[i, 0]] - truth).abs() < 1e-9, "order {order} at {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn irregular_and_uniform_paths_agree() {
+        let t: Vec<f64> = (0..30).map(|i| i as f64 * 0.1).collect();
+        let x = Array2::from_shape_fn((30, 1), |(i, _)| t[i].sin());
+        for order in 1..=4 {
+            let a = finite_difference(&x, &t, order);
+            let b = irregular_difference(&x, &t, order);
+            // An odd order leaves the choice of an off-centre stencil open.
+            if order % 2 == 0 {
+                assert!((&a - &b).iter().all(|e| e.abs() < 1e-10), "order {order}");
+            }
+            for i in 0..30 {
+                assert!((b[[i, 0]] - t[i].cos()).abs() < 0.06);
+            }
+        }
     }
 
     #[test]

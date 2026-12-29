@@ -1,4 +1,4 @@
-//! Polynomial feature library matching PySINDy / sklearn defaults.
+//! Polynomial feature library in the order PySINDy and scikit-learn use.
 
 use ndarray::{Array2, Axis};
 

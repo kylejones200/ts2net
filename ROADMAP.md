@@ -140,8 +140,8 @@ A decision package includes:
 | 0.3 | API hardening | Stable public API, typing, docs, tests | ✅ **Completed** |
 | 0.4 | Core graph expansion | Visibility, recurrence, transition, similarity builders | ✅ **Completed** |
 | 0.5 | Causal networks | Lag search, confidence, confounders, causal summaries | ✅ **Completed** |
-| 0.6 | Scale | Streaming, sparse, parallel, GPU, Dask/Ray | ✅ **Completed** |
-| 0.7 | ML integration | sklearn, PyG, DGL, feature selection, baselines | ✅ **Completed** |
+| 0.6 | Scale | Streaming, sparse, parallel (GPU and Dask/Ray removed in 0.10) | ✅ **Completed** |
+| 0.7 | ML integration | sklearn, feature selection, baselines (PyG and DGL removed in 0.10) | ✅ **Completed** |
 | 0.8 | Dynamic analytics | Rolling graphs, regimes, edge persistence, anomalies | ✅ **Completed** |
 | 0.9 | Research validation | UCR, literature fixtures, baselines, Sphinx refs | ✅ **Completed** |
 | **1.0** | **Stable release** | **Freeze core API, reports, recipes, proof benchmarks, adoption** | **Ready** — tag/push pending maintainer sign-off |
@@ -165,8 +165,8 @@ A decision package includes:
 | ----- | -------- |
 | Core graph construction | ✅ Major method families shipped — maintain, do not expand blindly |
 | Causality | First-class workflow — extend with reports and recipes |
-| Scale | Large, streaming, distributed — done for core paths |
-| ML integration | sklearn / PyG / DGL — done; focus on recipe outcomes |
+| Scale | Large and streaming on one machine — done for core paths |
+| ML integration | sklearn — done; focus on recipe outcomes |
 | **Interpretability** | **Reports shipped — extend edge cases and causal/dynamic tie-ins** |
 | **Benchmarks** | **Multi-dataset proof narratives shipped — maintain harness** |
 | **Documentation** | **Gallery, notebooks, real-data recipes shipped** |
@@ -227,14 +227,14 @@ Transfer entropy, Granger, lag search, confounders, `run_causal_analysis()`, PC/
 <details>
 <summary>Horizon 4 — Scale (v0.6 complete)</summary>
 
-Rust/Numba/Python backends, streaming, Dask/Ray, GPU correlation, sparse graphs, approximate KNN, incremental HVG, benchmarks.
+Rust/Numba/Python backends, streaming, sparse graphs, approximate KNN, incremental HVG, benchmarks.
 
 </details>
 
 <details>
 <summary>Horizon 5 — ML Integration (v0.7 complete)</summary>
 
-sklearn extractors, PyG/DGL converters, baseline comparisons, feature metadata.
+sklearn extractors, baseline comparisons, feature metadata.
 
 </details>
 
@@ -262,7 +262,7 @@ Bundled UCR, literature fixtures, `run_validation.py`, `run_ucr_benchmark.py`, S
 | `examples/unified_graphs_example.py` | Core graph families |
 | `examples/causal_workflow_example.py` | Causal workflow |
 | `examples/dynamic_analytics_example.py` | Dynamic analytics |
-| `examples/ml_integration_example.py` | PyG/DGL/baselines |
+| `examples/ml_integration_example.py` | Features and baselines |
 | `examples/validation_example.py` | Research validation |
 | `examples/sindy_example.py` | Dynamics discovery |
 | `examples/scale_streaming_example.py` | Streaming scale |

@@ -15,9 +15,9 @@ if [[ " ${protected_branches[@]} " =~ " ${current_branch} " ]]; then
     echo "Running full test suite..."
     
     # Verify we're in a clean environment that matches CI
-    # Check if dev dependencies are installed (especially torch for temporal_cnn tests)
-    if ! python -c "import torch" 2>/dev/null; then
-        echo "⚠️  PyTorch not found. Installing dev dependencies to match CI..."
+    # Check if dev dependencies are installed (statsmodels stands in for the rest)
+    if ! python -c "import statsmodels" 2>/dev/null; then
+        echo "⚠️  Dev dependencies not found. Installing dev dependencies to match CI..."
         pip install -e .[dev] > /dev/null 2>&1 || {
             echo "❌ Failed to install dev dependencies!"
             echo "Run: pip install -e .[dev]"

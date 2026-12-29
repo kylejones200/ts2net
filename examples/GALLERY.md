@@ -16,7 +16,7 @@ Copy-paste entry points. Each example is runnable from the repo root with `uv ru
 | ------- | -------------- |
 | [causal_workflow_example.py](causal_workflow_example.py) | `run_causal_analysis()` |
 | [dynamic_analytics_example.py](dynamic_analytics_example.py) | Rolling graphs & regimes |
-| [ml_integration_example.py](ml_integration_example.py) | PyG/DGL/sklearn |
+| [ml_integration_example.py](ml_integration_example.py) | scikit-learn |
 
 ## Reports & decisions (v1.0)
 

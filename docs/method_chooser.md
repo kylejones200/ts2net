@@ -37,8 +37,7 @@ Multivariate panel?
 | --------- | ------- |
 | Default | `backend="auto"` (Rust → Numba → Python) |
 | No Rust build | `pip install` then `maturin develop` or accept Python fallback |
-| Large panel distances | `ts_dist(..., executor="dask")` or `"ray"` |
-| GPU correlation | `device="gpu"` where supported |
+| Large panel distances | `ts_dist(..., n_jobs=-1)`, or `ts_dist_part()` on several machines |
 
 ## Outputs
 

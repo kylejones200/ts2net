@@ -4,8 +4,6 @@ Convert SINDy models to NetworkX coupling graphs.
 
 from __future__ import annotations
 
-from typing import Any
-
 import networkx as nx
 import numpy as np
 
@@ -83,7 +81,7 @@ def sindy_jacobian_network(
     threshold: float = 0.05,
 ) -> nx.DiGraph:
     """
-    Linearization graph: evaluate Jacobian of the discovered field at ``x_eq``.
+    Graph of the Jacobian of the fitted equations at ``x_eq``.
 
     Defaults to the origin when ``x_eq`` is None (appropriate for polynomial
     models when linear couplings dominate near zero).
@@ -93,14 +91,7 @@ def sindy_jacobian_network(
     if len(x_eq) != n:
         raise ValueError(f"x_eq length {len(x_eq)} != n_states {n}")
 
-    eps = 1e-6
-    jac = np.zeros((n, n), dtype=np.float64)
-    f0 = np.asarray(result.model.predict(x_eq.reshape(1, -1))[0], dtype=np.float64)
-    for j in range(n):
-        x_pert = x_eq.copy()
-        x_pert[j] += eps
-        fj = np.asarray(result.model.predict(x_pert.reshape(1, -1))[0], dtype=np.float64)
-        jac[:, j] = (fj - f0) / eps
+    jac = result.jacobian(x_eq)
     G = nx.DiGraph()
     G.add_nodes_from(result.state_names)
     for i, target in enumerate(result.state_names):

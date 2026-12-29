@@ -15,7 +15,6 @@ Interactive Jupyter notebooks are available for hands-on learning:
    
    ../examples/quick_start.ipynb
    ../examples/unified_graphs_example.ipynb
-   ../examples/temporal_cnn_example.ipynb
    ../examples/spain_meter_case_study.ipynb
    ../examples/recipes/industrial_sensors.ipynb
    ../examples/recipes/energy_production.ipynb

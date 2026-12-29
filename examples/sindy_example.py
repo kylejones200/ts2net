@@ -1,15 +1,12 @@
 """
-PySINDy dynamics discovery example.
+SINDy dynamics discovery example.
 
-Reproduces the linear 2D system from PySINDy tutorial 1 and builds a
+Recovers a linear 2D system from its trajectory and builds a
 coupling network from the discovered equations.
 
-Run:
-    pip install 'ts2net[sindy]'
-    python examples/sindy_example.py
+Run with
 
-Reference:
-    https://pysindy.readthedocs.io/en/latest/examples/tutorial_1/example.html
+    python examples/sindy_example.py
 """
 
 from __future__ import annotations

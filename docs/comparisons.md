@@ -30,16 +30,24 @@ ts2net builds the graph; NetworkX analyzes it.
 | | PyG / DGL | ts2net |
 | - | --------- | ------ |
 | Role | Graph neural networks | Graph construction + classical features |
-| Entry | `Data` / DGLGraph | `to_pyg_data()`, `to_dgl_graph()` |
 
-Pipeline: ts2net graph → PyG/DGL → GNN training.
+ts2net has no neural network code and does not depend on PyTorch. Every builder
+gives an edge array that these libraries take directly.
+
+```python
+edges = np.asarray(HVG().build(x).edges)
+edge_index = np.concatenate([edges, edges[:, ::-1]]).T   # both directions
+```
 
 ## ts2net vs PySINDy
 
 | | PySINDy | ts2net |
 | - | ------- | ------ |
 | Role | Discover ODEs from data | Graph + network views of dynamics |
-| ts2net | `fit_sindy()` with Rust or PySINDy backend; `sindy_coupling_network()` |
+| SINDy | Many libraries and optimizers | `fit_sindy()`, polynomial terms and STLSQ in Rust; `sindy_coupling_network()` |
+
+`fit_sindy()` agreed with PySINDy 2.1 to 1e-10 on the Lorenz, Lotka-Volterra and
+van der Pol systems, evenly and unevenly sampled.
 
 Use SINDy for equations; use graph methods for topology, causality, and reporting.
 

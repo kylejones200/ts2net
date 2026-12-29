@@ -5,9 +5,8 @@
 ```bash
 pip install ts2net                         # Core builders + sklearn
 pip install ts2net[pipeline]             # CLI + Parquet pipeline
-pip install ts2net[speed]                  # Numba (100-180x faster)
+pip install ts2net[speed]                  # Numba, for installs without the Rust core
 pip install ts2net[bsts]                   # BSTS decomposition
-pip install ts2net[cnn]                    # Temporal CNN
 pip install ts2net[all]                     # All optional features
 ```
 
@@ -184,12 +183,9 @@ sel = NetworkFeatureSelector(k=5, feature_names=list(roll.get_feature_names_out(
 # Benchmark network features vs statistical baseline
 stat_X, _ = statistical_baseline_features(X_panel)
 compare_feature_sets(X_panel, y, {"network": net_X, "statistical": stat_X})
-
-# Optional PyG / DGL export (install ts2net[pyg] or ts2net[dgl])
-from ts2net.ml import to_pyg_data, to_dgl_graph
 ```
 
-Install extras: `pip install ts2net[ml]` (PyG + tsfresh), `ts2net[pyg]`, or `ts2net[dgl]`.
+`pip install ts2net[tsfresh]` adds the tsfresh baseline.
 
 ## Common Patterns
 

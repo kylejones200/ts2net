@@ -603,6 +603,7 @@ fn moran_i(
     alpha=0.05,
     differentiation_order=2,
     max_iter=20,
+    x_dot=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn fit_sindy_rust(
@@ -615,9 +616,11 @@ fn fit_sindy_rust(
     alpha: f64,
     differentiation_order: usize,
     max_iter: usize,
+    x_dot: Option<PyReadonlyArray2<f64>>,
 ) -> PyResult<(Py<PyArray2<f64>>, Vec<String>)> {
     let x_arr = as_2d(x)?;
     let t_arr = as_1d(t)?;
+    let x_dot = x_dot.map(as_2d).transpose()?;
     let config = sindy::SindyConfig {
         polynomial_degree,
         threshold,
@@ -626,7 +629,7 @@ fn fit_sindy_rust(
         max_iter,
     };
     let fit =
-        sindy::fit_single(&x_arr, &t_arr, None, &state_names, &config).map_err(PyValueError::new_err)?;
+        sindy::fit_single(&x_arr, &t_arr, x_dot.as_ref(), &state_names, &config).map_err(PyValueError::new_err)?;
     Ok((fit.coefficients.into_pyarray(py).into(), fit.feature_names))
 }
 
@@ -640,6 +643,7 @@ fn fit_sindy_rust(
     alpha=0.05,
     differentiation_order=2,
     max_iter=20,
+    x_dot_list=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn fit_sindy_rust_multi(
@@ -652,6 +656,7 @@ fn fit_sindy_rust_multi(
     alpha: f64,
     differentiation_order: usize,
     max_iter: usize,
+    x_dot_list: Option<Vec<PyReadonlyArray2<f64>>>,
 ) -> PyResult<(Py<PyArray2<f64>>, Vec<String>)> {
     if x_list.len() != t_list.len() {
         return Err(PyValueError::new_err(
@@ -674,7 +679,10 @@ fn fit_sindy_rust_multi(
         differentiation_order,
         max_iter,
     };
-    let fit = sindy::fit_many(&trajectories, &times, None, &state_names, &config)
+    let x_dot = x_dot_list
+        .map(|list| list.into_iter().map(as_2d).collect::<PyResult<Vec<_>>>())
+        .transpose()?;
+    let fit = sindy::fit_many(&trajectories, &times, x_dot, &state_names, &config)
         .map_err(PyValueError::new_err)?;
     Ok((fit.coefficients.into_pyarray(py).into(), fit.feature_names))
 }

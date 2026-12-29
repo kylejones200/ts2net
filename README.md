@@ -70,7 +70,6 @@ uv pip install "ts2net[pipeline]"   # CLI + Parquet pipeline
 uv pip install "ts2net[bsts]"       # BSTS decomposition
 uv pip install "ts2net[speed]"      # Performance acceleration (Numba)
 uv pip install "ts2net[dtw]"        # DTW distance (tslearn)
-uv pip install "ts2net[cnn]"        # Temporal CNN embeddings (PyTorch)
 uv pip install "ts2net[examples]"   # Example dependencies
 uv pip install "ts2net[all]"        # All optional features
 

@@ -54,22 +54,15 @@ pipeline = [
 polars = ["polars>=0.20.14", "pyarrow>=12.0"]
 # Structural time series decomposition
 bsts = ["statsmodels>=0.14"]
-sindy = ["pysindy>=2.0"]
 # Performance and method extras
 speed = ["numba"]
 dtw = ["tslearn"]
 approx = ["pynndescent"]
 rdata = ["pyreadr"]
-gpu = ["torch>=2.0"]
-distributed = ["dask>=2024.1", "ray[default]>=2.9"]
 examples = ["pandas-datareader", "signalplot"]
-cnn = ["torch>=2.0"]
 viz = ["plotly>=5.0"]
-# ML integration (0.7)
-pyg = ["torch>=2.0", "torch-geometric>=2.5.0"]
-dgl = ["dgl>=2.0"]
+# Baseline features to compare against
 tsfresh = ["tsfresh>=0.20"]
-ml = ["torch>=2.0", "torch-geometric>=2.5.0", "tsfresh>=0.20"]
 # All optional features
 all = [
     "click>=8.0",
@@ -78,16 +71,13 @@ all = [
     "pyarrow>=12.0",
     "fastparquet>=2023.0.0",
     "statsmodels>=0.14",
-    "pysindy>=2.0",
     "numba",
     "tslearn",
     "pynndescent",
     "pyreadr",
     "pandas-datareader",
     "signalplot",
-    "torch>=2.0",
     "plotly>=5.0",
-    "torch-geometric>=2.5.0",
     "tsfresh>=0.20",
 ]
 
@@ -107,7 +97,6 @@ dev = [
     "isort>=5.12",
     "sphinx>=4.0.0",
     "sphinx-rtd-theme>=1.0.0",
-    "torch>=2.0",
     # Extras needed for full test suite
     "click>=8.0",
     "pyyaml>=6.0",
@@ -120,9 +109,6 @@ dev = [
     "pynndescent",
     "numba",
     "tslearn",
-    "dask>=2024.1",
-    "ray[default]>=2.9",
-    "pysindy>=2.0",
 ]
 
 [project.scripts]

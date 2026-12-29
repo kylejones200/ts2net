@@ -6,7 +6,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import LogisticRegression
 
-from ts2net import HVG, NetworkFeatureExtractor
+from ts2net import NetworkFeatureExtractor
 from ts2net.sklearn import (
     RollingNetworkFeatureExtractor,
     NetworkFeatureSelector,
@@ -92,33 +92,6 @@ class TestBenchmarks:
         for r in results.values():
             assert "mean_score" in r
             assert 0 <= r["mean_score"] <= 1.0
-
-
-class TestPyGAdapter:
-    def test_to_pyg_data(self):
-        torch = pytest.importorskip("torch")
-        pytest.importorskip("torch_geometric")
-        from ts2net.ml import to_pyg_data
-
-        hvg = HVG()
-        hvg.build(np.random.randn(60))
-        data = to_pyg_data(hvg._graph, y=1)
-        assert data.x.shape[0] == hvg.n_nodes
-        assert data.edge_index.shape[0] == 2
-        assert int(data.y.item()) == 1
-
-
-class TestDGLAdapter:
-    def test_to_dgl_graph(self):
-        pytest.importorskip("torch")
-        dgl = pytest.importorskip("dgl")
-        from ts2net.ml import to_dgl_graph
-
-        hvg = HVG()
-        hvg.build(np.random.randn(60))
-        g = to_dgl_graph(hvg._graph)
-        assert g.num_nodes() == hvg.n_nodes
-        assert "feat" in g.ndata
 
 
 class TestMLPipeline:

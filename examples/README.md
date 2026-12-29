@@ -164,7 +164,7 @@ jupyter notebook examples/spain_meter_case_study.ipynb
 
 ### `ml_integration_example.py` **NEW - ML Integration (0.7)**
 Benchmarks network features against statistical baselines, demonstrates rolling features,
-feature selection, feature store export, and optional PyG/DGL conversion.
+feature selection, and feature store export.
 
 **Run:**
 ```bash
@@ -173,8 +173,6 @@ python examples/ml_integration_example.py
 
 **Optional extras:**
 ```bash
-pip install ts2net[pyg]    # PyTorch Geometric
-pip install ts2net[dgl]     # DGL
 pip install ts2net[tsfresh] # tsfresh baseline comparison
 ```
 

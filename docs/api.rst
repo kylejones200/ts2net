@@ -69,9 +69,9 @@ BSTS (Bayesian Structural Time Series)
    :undoc-members:
    :show-inheritance:
 
-Temporal CNN
-------------
-.. automodule:: ts2net.temporal_cnn
+SINDy
+-----
+.. automodule:: ts2net.sindy
    :members:
    :undoc-members:
    :show-inheritance:

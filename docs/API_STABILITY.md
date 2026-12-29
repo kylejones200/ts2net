@@ -25,7 +25,6 @@ Programmatic lists live in `ts2net.api_tiers` (`STABLE`, `EXPERIMENTAL`, `DEPREC
 
 ### Workflows
 
-- `run_causal_analysis()` → `CausalAnalysisResult`
 - `run_dynamic_analysis()` → `DynamicAnalysisResult`
 
 ### Reports & decisions
@@ -42,9 +41,9 @@ Programmatic lists live in `ts2net.api_tiers` (`STABLE`, `EXPERIMENTAL`, `DEPREC
 ## Experimental (may evolve)
 
 - YAML pipeline (`PipelineConfig`, factory helpers)
-- SINDy dynamics (`fit_sindy`, Rust backend)
-- Neural inference / temporal CNN
-- PC/FCI discovery adapters
+- SINDy dynamics (`fit_sindy`)
+- Causal analysis (`run_causal_analysis()`, transfer entropy, Granger, PC/FCI),
+  until its results have been checked the way the visibility graphs were
 - Multiplex graph helpers
 
 ## Builder contract

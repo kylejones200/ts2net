@@ -44,7 +44,7 @@ jobs:
           # Install other optional dependencies for testing
           uv pip install numba tslearn pynndescent pyreadr || echo "Some optional deps failed, continuing..."
           # Verify test dependencies are installed
-          uv run python -c "import statsmodels; import pyarrow; import polars; import torch; print('All test dependencies installed')"
+          uv run python -c "import statsmodels; import pyarrow; import polars; print('All test dependencies installed')"
 
       - name: Run tests
         run: |

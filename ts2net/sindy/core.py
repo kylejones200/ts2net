@@ -1,284 +1,274 @@
 """
-SINDy dynamics discovery — Rust core with optional PySINDy fallback.
+Sparse identification of nonlinear dynamics.
 
-Uses the native ``ts2net_rs`` STLSQ implementation when available; falls back
-to PySINDy for advanced optimizers and simulation.
+Estimates derivatives by finite differences, builds a polynomial library of the
+states and keeps the few terms that explain the derivatives, by sequentially
+thresholded least squares (Brunton, Proctor and Kutz 2016). The fit runs in the
+Rust core.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from itertools import combinations_with_replacement
 
 import numpy as np
-from numpy.typing import NDArray
-
-from .._validation import validate_series
-from ..core.backend import rust_available
-
-SindyBackend = Literal["auto", "rust", "pysindy"]
-
-
-def _require_pysindy():
-    try:
-        import pysindy  # noqa: F401
-    except ImportError as exc:
-        raise ImportError(
-            "PySINDy integration requires pysindy. "
-            "Install with: pip install 'ts2net[sindy]'"
-        ) from exc
+from numpy.typing import ArrayLike, NDArray
 
 
 @dataclass
 class SINDySpec:
     """
-    Configuration for a SINDy fit.
+    Settings of a SINDy fit.
 
-    Defaults follow PySINDy tutorial 1: finite-difference derivatives,
-    polynomial library, and sequentially-thresholded least squares (STLSQ).
+    Attributes
+    ----------
+    polynomial_degree : int
+        Highest total degree of a term.
+    threshold : float
+        Terms with a smaller coefficient are dropped. It has the units of the
+        coefficients, so scale states of very different size first.
+    alpha : float
+        Ridge penalty while terms are being chosen. The final coefficients are
+        refitted without it.
+    differentiation_order : int
+        Order of accuracy of the finite differences.
     """
 
     polynomial_degree: int = 3
     threshold: float = 0.1
     alpha: float = 0.05
     differentiation_order: int = 2
-    optimizer: str = "stlsq"
-    backend: SindyBackend = "auto"
 
 
 @dataclass
 class SINDyResult:
-    """Outcome of :func:`fit_sindy`."""
+    """
+    Outcome of :func:`fit_sindy`.
 
-    model: Any
+    Attributes
+    ----------
+    coefficients : array (n_states, n_terms)
+        Row ``i`` is the right-hand side of the equation for state ``i``.
+    feature_names : list of str
+        One name per term, such as ``"x y^2"``.
+    state_names : list of str
+    t : array, float or list of arrays
+        Sample times as passed to the fit.
+    spec : SINDySpec
+    """
+
     coefficients: NDArray[np.float64]
     feature_names: list[str]
     state_names: list[str]
     t: NDArray[np.float64] | float | list[NDArray[np.float64]] | None = None
     spec: SINDySpec = field(default_factory=SINDySpec)
-    backend_used: str = "pysindy"
+
+    @property
+    def exponents(self) -> NDArray[np.int64]:
+        """Power of each state in each term, ``(n_terms, n_states)``."""
+        n = len(self.state_names)
+        rows = [
+            np.bincount(np.array(chosen, dtype=np.int64), minlength=n)
+            for degree in range(self.spec.polynomial_degree + 1)
+            for chosen in combinations_with_replacement(range(n), degree)
+        ]
+        return np.array(rows, dtype=np.int64)
+
+    def predict(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Time derivatives the model gives for states ``X``, one row each."""
+        states = np.atleast_2d(np.asarray(X, dtype=np.float64))
+        if states.shape[1] != len(self.state_names):
+            raise ValueError(
+                f"X has {states.shape[1]} columns for {len(self.state_names)} states"
+            )
+        terms = np.prod(states[:, None, :] ** self.exponents[None], axis=2)
+        return terms @ self.coefficients.T
+
+    def jacobian(self, x: ArrayLike) -> NDArray[np.float64]:
+        """Derivative of equation ``i`` with respect to state ``j`` at ``x``."""
+        x = np.asarray(x, dtype=np.float64).ravel()
+        n = len(self.state_names)
+        if len(x) != n:
+            raise ValueError(f"x has {len(x)} values for {n} states")
+        power = self.exponents
+        out = np.empty((n, n))
+        for j in range(n):
+            lowered = power.copy()
+            lowered[:, j] = np.maximum(power[:, j] - 1, 0)
+            out[:, j] = self.coefficients @ (power[:, j] * np.prod(x**lowered, axis=1))
+        return out
 
     def equations(self) -> list[str]:
-        """Human-readable ODE right-hand sides (one per state)."""
-        lines: list[str] = []
-        coef = self.coefficients
-        for i, state in enumerate(self.state_names):
-            terms: list[str] = []
-            for j, feat in enumerate(self.feature_names):
-                c = coef[i, j]
-                if abs(c) < 1e-8:
-                    continue
-                terms.append(f"{c:+.3f} {feat}")
-            rhs = " ".join(terms) if terms else "0"
-            lines.append(f"({state})' = {rhs}")
+        """The fitted equations as text, one per state."""
+        lines = []
+        for state, row in zip(self.state_names, self.coefficients, strict=True):
+            terms = [
+                f"{c:+.3f}" if name == "1" else f"{c:+.3f} {name}"
+                for c, name in zip(row, self.feature_names, strict=True)
+                if abs(c) >= 1e-8
+            ]
+            lines.append(f"({state})' = {' '.join(terms) or '0'}")
         return lines
 
-    def simulate(
-        self,
-        x0: NDArray[np.float64],
-        t: NDArray[np.float64],
-    ) -> NDArray[np.float64]:
-        """Integrate the discovered model from ``x0`` over ``t``."""
-        if self.model is None:
-            raise NotImplementedError(
-                "Simulation requires a PySINDy model. "
-                "Re-fit with spec.backend='pysindy' or install pysindy and use "
-                "fit_sindy(..., spec=SINDySpec(backend='pysindy'))."
-            )
+    def simulate(self, x0: ArrayLike, t: ArrayLike) -> NDArray[np.float64]:
+        """
+        Integrate the model from ``x0`` and return the states at times ``t``.
+
+        Raises ``RuntimeError`` if the solution blows up before the last time,
+        which polynomial models can do outside the range they were fitted on.
+        """
+        from scipy.integrate import solve_ivp
+
         x0 = np.asarray(x0, dtype=np.float64).ravel()
         t = np.asarray(t, dtype=np.float64).ravel()
-        return np.asarray(self.model.simulate(x0, t=t), dtype=np.float64)
+        if len(x0) != len(self.state_names):
+            raise ValueError(
+                f"x0 has {len(x0)} values for {len(self.state_names)} states"
+            )
+        if len(t) < 2 or not (np.diff(t) > 0).all():
+            raise ValueError("t must hold at least two increasing times")
+        # The model does not depend on time itself, so count from zero. Large
+        # timestamps would leave the solver no digits to step with.
+        clock = t - t[0]
+        with np.errstate(over="ignore", invalid="ignore"):
+            solution = solve_ivp(
+                lambda _, x: self.predict(x)[0],
+                (0.0, clock[-1]),
+                x0,
+                method="LSODA",
+                t_eval=clock,
+                rtol=1e-9,
+                atol=1e-9,
+            )
+        if not solution.success or not np.isfinite(solution.y).all():
+            raise RuntimeError(f"the model could not be integrated, {solution.message}")
+        return solution.y.T
 
 
-def _normalize_X(
-    X: NDArray[np.float64] | list[NDArray[np.float64]],
-) -> tuple[NDArray[np.float64] | list[NDArray[np.float64]], int]:
-    if isinstance(X, list):
-        if not X:
-            raise ValueError("X must be a non-empty list of trajectories")
-        n_vars = X[0].shape[-1]
-        out: list[NDArray[np.float64]] = []
-        for i, traj in enumerate(X):
-            arr = np.asarray(traj, dtype=np.float64)
-            if arr.ndim == 1:
-                arr = arr.reshape(-1, 1)
-            if arr.ndim != 2:
-                raise ValueError(f"Trajectory {i} must be 1D or 2D, got shape {arr.shape}")
-            if arr.shape[-1] != n_vars:
-                raise ValueError("All trajectories must have the same number of coordinates")
-            out.append(arr)
-        return out, n_vars
-
-    arr = np.asarray(X, dtype=np.float64)
-    if arr.ndim == 1:
-        arr = validate_series(arr, "fit_sindy").reshape(-1, 1)
-    elif arr.ndim != 2:
-        raise ValueError(f"X must be (n_time, n_coords) or a list of arrays, got {arr.shape}")
-    return arr, arr.shape[1]
+def _trajectory(x: ArrayLike, name: str) -> NDArray[np.float64]:
+    out = np.asarray(x, dtype=np.float64)
+    if out.ndim == 1:
+        out = out[:, None]
+    if out.ndim != 2:
+        raise ValueError(f"{name} must be 1D or 2D, got shape {out.shape}")
+    if not np.isfinite(out).all():
+        raise ValueError(f"{name} contains NaN or infinity")
+    return np.ascontiguousarray(out)
 
 
-def _resolve_sindy_backend(spec: SINDySpec) -> str:
-    backend = (spec.backend or "auto").lower()
-    if backend not in ("auto", "rust", "pysindy"):
-        raise ValueError("backend must be 'auto', 'rust', or 'pysindy'")
-    if backend == "auto":
-        return "rust" if rust_available() else "pysindy"
-    if backend == "rust" and not rust_available():
-        raise ImportError(
-            "Rust SINDy backend requested but ts2net_rs is not built. "
-            "Install with: pip install ts2net[speed] or build from source."
-        )
-    return backend
-
-
-def _fit_sindy_rust(
-    X_norm: NDArray[np.float64] | list[NDArray[np.float64]],
-    t: NDArray[np.float64] | float | list[NDArray[np.float64]],
-    *,
-    state_names: list[str],
-    spec: SINDySpec,
-) -> tuple[NDArray[np.float64], list[str]]:
-    import ts2net_rs
-
-    if spec.optimizer.lower() != "stlsq":
-        raise ValueError(
-            f"Rust SINDy backend supports optimizer='stlsq' only, got {spec.optimizer!r}"
-        )
-
-    kwargs = dict(
-        state_names=state_names,
-        polynomial_degree=int(spec.polynomial_degree),
-        threshold=float(spec.threshold),
-        alpha=float(spec.alpha),
-        differentiation_order=int(spec.differentiation_order),
-    )
-
-    if isinstance(X_norm, list):
-        if not isinstance(t, list):
-            raise ValueError("t must be a list when X is a list of trajectories")
-        coef, names = ts2net_rs.fit_sindy_rust_multi(
-            [np.asarray(x, dtype=np.float64) for x in X_norm],
-            [np.asarray(a, dtype=np.float64) for a in t],
-            **kwargs,
-        )
+def _times(t: ArrayLike, n: int, order: int) -> NDArray[np.float64]:
+    if np.ndim(t) == 0:
+        step = float(t)  # type: ignore[arg-type]
+        out = np.arange(n) * step
     else:
-        if isinstance(t, list):
-            raise ValueError("t must be a scalar or 1-D array for a single trajectory")
-        t_arr = np.asarray(t, dtype=np.float64) if not isinstance(t, (float, int)) else None
-        if isinstance(t, (float, int)):
-            n = X_norm.shape[0]
-            t_arr = np.linspace(0.0, float(t) * (n - 1), n, dtype=np.float64)
-        coef, names = ts2net_rs.fit_sindy_rust(
-            np.asarray(X_norm, dtype=np.float64),
-            t_arr,
-            **kwargs,
-        )
-    return np.asarray(coef, dtype=np.float64), list(names)
-
-
-def _fit_sindy_pysindy(
-    X_norm: NDArray[np.float64] | list[NDArray[np.float64]],
-    t: NDArray[np.float64] | float | list[NDArray[np.float64]],
-    *,
-    x_dot: NDArray[np.float64] | list[NDArray[np.float64]] | None,
-    state_names: list[str],
-    spec: SINDySpec,
-) -> tuple[Any, NDArray[np.float64], list[str]]:
-    _require_pysindy()
-    import pysindy as ps
-
-    differentiation_method = ps.FiniteDifference(order=spec.differentiation_order)
-    feature_library = ps.PolynomialLibrary(degree=spec.polynomial_degree)
-    if spec.optimizer.lower() == "stlsq":
-        optimizer = ps.STLSQ(threshold=spec.threshold, alpha=spec.alpha)
-    else:
-        raise ValueError(f"Unknown optimizer {spec.optimizer!r}. Use 'stlsq'.")
-
-    model = ps.SINDy(
-        differentiation_method=differentiation_method,
-        feature_library=feature_library,
-        optimizer=optimizer,
-    )
-
-    fit_kwargs: dict[str, Any] = {"feature_names": state_names}
-    if x_dot is not None:
-        fit_kwargs["x_dot"] = x_dot
-
-    model.fit(X_norm, t=t, **fit_kwargs)
-    coef = np.asarray(model.coefficients(), dtype=np.float64)
-    lib_names = list(model.get_feature_names())
-    return model, coef, lib_names
+        out = np.asarray(t, dtype=np.float64).ravel()
+    if len(out) != n:
+        raise ValueError(f"{len(out)} times for {n} samples")
+    if n < order + 1:
+        raise ValueError(f"{n} samples are too few for differences of order {order}")
+    if not (np.diff(out) > 0).all():
+        raise ValueError("times must be finite and strictly increasing")
+    return np.ascontiguousarray(out)
 
 
 def fit_sindy(
-    X: NDArray[np.float64] | list[NDArray[np.float64]],
-    t: NDArray[np.float64] | float | list[NDArray[np.float64]],
+    X: ArrayLike | list[ArrayLike],
+    t: ArrayLike | float | list[ArrayLike],
     *,
-    x_dot: NDArray[np.float64] | list[NDArray[np.float64]] | None = None,
+    x_dot: ArrayLike | list[ArrayLike] | None = None,
     feature_names: list[str] | None = None,
     spec: SINDySpec | None = None,
 ) -> SINDyResult:
     """
-    Fit a SINDy model to multivariate time-series data.
+    Fit sparse polynomial differential equations to observed states.
 
     Parameters
     ----------
-    X : array (n_time, n_coords) or list of such arrays
-        State observations. PySINDy axis convention: time first, coordinate second.
-    t : array, scalar dt, or list of time arrays
-        Sample times. Pass scalar ``dt`` when the timestep is uniform.
-    x_dot : array, optional
-        Known time derivatives (same shape conventions as ``X``). Rust backend only
-        when supplied via PySINDy fallback.
+    X : array (n_time, n_states) or list of such arrays
+        One trajectory, or several of the same system.
+    t : array (n_time,), float, or list of arrays
+        Sample times, evenly spaced or not, or the time step. A list of
+        trajectories needs a list of times or one time step for all.
+    x_dot : array or list of arrays, optional
+        Measured derivatives, shaped like ``X``. Estimated from ``X`` if absent.
     feature_names : list of str, optional
-        Names for each coordinate (e.g. ``["x", "y"]``).
+        State names, by default ``x0``, ``x1`` and so on.
     spec : SINDySpec, optional
-        Model configuration. ``spec.backend`` selects ``rust``, ``pysindy``, or
-        ``auto`` (Rust when ``ts2net_rs`` is built).
 
-    Returns
-    -------
-    SINDyResult
-        Fitted model, coefficient matrix, and helpers.
+    Notes
+    -----
+    A short record can leave several sets of terms fitting almost equally well.
+    Ten seconds of the Lorenz system, for example, yield a wrong second equation
+    and twenty the right one. Refit on parts of the record, and trust only the
+    terms that stay.
+
+    Finite differences amplify noise by about one over the time step. Smooth
+    noisy data first, or pass ``x_dot`` from a better estimator.
+
+    References
+    ----------
+    Brunton, S. L., Proctor, J. L., & Kutz, J. N. (2016). *PNAS*, 113(15),
+    3932-3937. https://doi.org/10.1073/pnas.1517384113
     """
+    try:
+        import ts2net_rs
+    except ImportError as exc:
+        raise ImportError("fit_sindy needs the compiled ts2net_rs extension") from exc
+
     spec = spec or SINDySpec()
-    X_norm, n_vars = _normalize_X(X)
+    if spec.polynomial_degree < 0:
+        raise ValueError("polynomial_degree must not be negative")
+    if spec.differentiation_order < 1:
+        raise ValueError("differentiation_order must be at least 1")
 
-    if feature_names is None:
-        state_names = [f"x{i}" for i in range(n_vars)]
+    several = isinstance(X, list) and np.ndim(X[0] if X else 0) > 0
+    if isinstance(X, list) and not X:
+        raise ValueError("X must be a non-empty list of trajectories")
+    paths = [_trajectory(x, "X") for x in (X if several else [X])]  # type: ignore[union-attr,list-item]
+    n_states = paths[0].shape[1]
+    if any(p.shape[1] != n_states for p in paths):
+        raise ValueError("every trajectory must have the same number of states")
+
+    order = spec.differentiation_order
+    if several and np.ndim(t[0] if isinstance(t, list) and t else 0) == 0:
+        if np.ndim(t) != 0:
+            raise ValueError("several trajectories need a list of time arrays")
+        clocks = [t] * len(paths)
     else:
-        if len(feature_names) != n_vars:
-            raise ValueError(
-                f"feature_names length ({len(feature_names)}) must match "
-                f"n_coords ({n_vars})"
-            )
-        state_names = list(feature_names)
+        clocks = list(t) if several else [t]  # type: ignore[arg-type]
+    if len(clocks) != len(paths):
+        raise ValueError(f"{len(clocks)} time arrays for {len(paths)} trajectories")
+    times = [
+        _times(c, len(p), order)  # type: ignore[arg-type]
+        for c, p in zip(clocks, paths, strict=True)
+    ]
 
-    backend = _resolve_sindy_backend(spec)
-    if x_dot is not None and backend == "rust":
-        backend = "pysindy"
+    slopes = None
+    if x_dot is not None:
+        given = x_dot if several else [x_dot]
+        slopes = [_trajectory(d, "x_dot") for d in given]  # type: ignore[union-attr]
+        if [d.shape for d in slopes] != [p.shape for p in paths]:
+            raise ValueError("x_dot must be shaped like X")
 
-    if backend == "rust":
-        coef, lib_names = _fit_sindy_rust(X_norm, t, state_names=state_names, spec=spec)
-        model = None
-    else:
-        model, coef, lib_names = _fit_sindy_pysindy(
-            X_norm, t, x_dot=x_dot, state_names=state_names, spec=spec
-        )
+    names = list(feature_names or (f"x{i}" for i in range(n_states)))
+    if len(names) != n_states:
+        raise ValueError(f"{len(names)} feature_names for {n_states} states")
 
-    if isinstance(t, (float, int)):
-        t_store: NDArray[np.float64] | float | list[NDArray[np.float64]] | None = float(t)
-    elif isinstance(t, list):
-        t_store = [np.asarray(a, dtype=np.float64) for a in t]
-    else:
-        t_store = np.asarray(t, dtype=np.float64)
-
+    coefficients, terms = ts2net_rs.fit_sindy_rust_multi(
+        paths,
+        times,
+        names,
+        polynomial_degree=int(spec.polynomial_degree),
+        threshold=float(spec.threshold),
+        alpha=float(spec.alpha),
+        differentiation_order=int(order),
+        x_dot_list=slopes,
+    )
     return SINDyResult(
-        model=model,
-        coefficients=coef,
-        feature_names=lib_names,
-        state_names=state_names,
-        t=t_store,
+        coefficients=np.asarray(coefficients),
+        feature_names=list(terms),
+        state_names=names,
+        t=times if several else times[0] if np.ndim(t) else float(t),  # type: ignore[arg-type]
         spec=spec,
-        backend_used=backend,
     )
