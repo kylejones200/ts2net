@@ -5,13 +5,10 @@ Human-readable causal analysis summaries.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
 
 import networkx as nx
 import numpy as np
 from numpy.typing import NDArray
-
-from .metrics import causal_network_metrics
 
 
 @dataclass
@@ -23,12 +20,12 @@ class CausalEdgeResult:
     source_name: str
     target_name: str
     weight: float
-    p_value: Optional[float] = None
-    best_lag: Optional[int] = None
+    p_value: float | None = None
+    best_lag: int | None = None
     significant: bool = True
     adjusted: bool = False
-    ci_low: Optional[float] = None
-    ci_high: Optional[float] = None
+    ci_low: float | None = None
+    ci_high: float | None = None
 
 
 @dataclass
@@ -36,14 +33,14 @@ class CausalAnalysisResult:
     """Full output of :func:`run_causal_analysis`."""
 
     graph: nx.DiGraph
-    edges: List[CausalEdgeResult]
+    edges: list[CausalEdgeResult]
     matrix: NDArray[np.float64]
-    metrics: Dict[str, object]
+    metrics: dict[str, object]
     method: str
-    lag_by_pair: Dict[Tuple[int, int], int] = field(default_factory=dict)
+    lag_by_pair: dict[tuple[int, int], int] = field(default_factory=dict)
     alpha: float = 0.05
     adjusted: bool = False
-    series_names: List[str] = field(default_factory=list)
+    series_names: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
         """Plain-text causal report."""
@@ -53,7 +50,7 @@ class CausalAnalysisResult:
         """Markdown causal report."""
         return format_causal_report(self, markdown=True)
 
-    def significant_edges(self) -> List[CausalEdgeResult]:
+    def significant_edges(self) -> list[CausalEdgeResult]:
         """Edges passing the significance threshold."""
         return [e for e in self.edges if e.significant]
 
@@ -77,7 +74,7 @@ def format_causal_report(
     str
         Formatted report text.
     """
-    lines: List[str] = []
+    lines: list[str] = []
     h = "## " if markdown else ""
     bullet = "- "
 
@@ -112,7 +109,9 @@ def format_causal_report(
     sig = result.significant_edges()
     if sig:
         lines.append(f"{h}Significant causal links")
-        for edge in sorted(sig, key=lambda e: e.p_value if e.p_value is not None else 0.0):
+        for edge in sorted(
+            sig, key=lambda e: e.p_value if e.p_value is not None else 0.0
+        ):
             lag_txt = f", lag={edge.best_lag}" if edge.best_lag is not None else ""
             p_txt = f", p={edge.p_value:.4f}" if edge.p_value is not None else ""
             adj_txt = " (confounder-adjusted)" if edge.adjusted else ""

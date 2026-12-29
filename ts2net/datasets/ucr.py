@@ -7,7 +7,7 @@ Loads bundled ``.npz`` archives offline, with optional aeon/sktime refresh.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -42,56 +42,59 @@ def load_ucr(
     *,
     split: Literal["train", "test"] = "train",
     return_metadata: bool = False,
-) -> tuple[NDArray[np.float64], NDArray[Any]] | tuple[NDArray[np.float64], NDArray[Any], dict[str, Any]]:
+) -> (
+    tuple[NDArray[np.float64], NDArray[Any]]
+    | tuple[NDArray[np.float64], NDArray[Any], dict[str, Any]]
+):
     """
     Load a UCR univariate classification dataset.
 
     Order: bundled ``.npz`` → aeon → sktime → synthetic fallback.
     """
     name = name.strip()
-    X: NDArray[np.float64]
+    series: NDArray[np.float64]
     y: NDArray[Any]
     meta: dict[str, Any] = {"name": name, "split": split, "source": "unknown"}
 
     bundled = _load_bundled(name, split=split)
     if bundled is not None:
-        X, y = bundled
+        series, y = bundled
         meta["source"] = "bundled"
     else:
         try:
             from aeon.datasets import load_classification
 
-            X, y = load_classification(name, split=split)
-            X = np.asarray(X.squeeze(), dtype=np.float64)
-            if X.ndim == 1:
-                X = X.reshape(1, -1)
+            series, y = load_classification(name, split=split)
+            series = np.asarray(series.squeeze(), dtype=np.float64)
+            if series.ndim == 1:
+                series = series.reshape(1, -1)
             y = np.asarray(y)
             meta["source"] = "aeon"
         except Exception:
             try:
                 from sktime.datasets import load_UCR_UEA_dataset
 
-                X, y = load_UCR_UEA_dataset(name, return_X_y=True)
-                X = np.asarray(X.squeeze(), dtype=np.float64)
-                if X.ndim == 1:
-                    X = X.reshape(1, -1)
+                series, y = load_UCR_UEA_dataset(name, return_X_y=True)
+                series = np.asarray(series.squeeze(), dtype=np.float64)
+                if series.ndim == 1:
+                    series = series.reshape(1, -1)
                 y = np.asarray(y)
                 meta["source"] = "sktime"
             except Exception:
                 data = load_dataset(
                     "synthetic_classification", n_per_class=25, n_points=128, seed=0
                 )
-                X = data["X"]
+                series = data["X"]
                 y = data["y"]
                 meta["source"] = "synthetic_fallback"
                 meta["fallback_reason"] = f"UCR dataset {name!r} not available locally"
 
     if return_metadata:
-        meta.setdefault("n_series", int(X.shape[0]))
-        meta.setdefault("n_timesteps", int(X.shape[1]))
+        meta.setdefault("n_series", int(series.shape[0]))
+        meta.setdefault("n_timesteps", int(series.shape[1]))
         meta.setdefault("n_classes", int(len(np.unique(y))))
-        return X, y, meta
-    return X, y
+        return series, y, meta
+    return series, y
 
 
 def load_ucr_baselines(path: Path | None = None) -> dict[str, Any]:
@@ -168,36 +171,39 @@ def run_ucr_benchmark(
     from ts2net.sklearn import NetworkFeatureExtractor, compare_feature_sets
     from ts2net.sklearn.benchmarks import statistical_baseline_features
 
-    X, y, meta = cast(
+    series, y, meta = cast(
         tuple[NDArray[np.float64], NDArray[Any], dict[str, Any]],
         load_ucr(dataset, split=split, return_metadata=True),
     )
     feature_sets: dict[str, NDArray[np.float64]] = {
-        "network_hvg": NetworkFeatureExtractor(method="hvg").fit_transform(X),
+        "network_hvg": NetworkFeatureExtractor(method="hvg").fit_transform(series),
     }
-    stat, _ = statistical_baseline_features(X)
+    stat, _ = statistical_baseline_features(series)
     feature_sets["statistical"] = stat
 
     if include_optional_baselines:
-        from ts2net.sklearn.benchmarks import catch22_baseline_features, sktime_baseline_features
+        from ts2net.sklearn.benchmarks import (
+            catch22_baseline_features,
+            sktime_baseline_features,
+        )
 
         try:
-            c22, _ = catch22_baseline_features(X)
+            c22, _ = catch22_baseline_features(series)
             feature_sets["catch22"] = c22
         except ImportError:
             pass
         try:
-            sk, _ = sktime_baseline_features(X)
+            sk, _ = sktime_baseline_features(series)
             feature_sets["sktime"] = sk
         except ImportError:
             pass
 
-    scores = compare_feature_sets(X, y, feature_sets, cv=cv)
+    scores = compare_feature_sets(series, y, feature_sets, cv=cv)
     payload: dict[str, Any] = {
         "dataset": dataset,
         "split": split,
         "metadata": meta,
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "timestamp_utc": datetime.now(UTC).isoformat(),
         "cv": cv,
         "scores": scores,
     }
