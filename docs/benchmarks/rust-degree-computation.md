@@ -92,7 +92,7 @@ degrees = hvg_degrees(time_series)  # Small transfer, no post-processing
    - Increments degree counters during edge discovery
    - Returns degree vector only
 
-2. **`nvg_degrees_sweepline(y: &Array1<f64>, limit: Option<usize>) -> Array1<usize>`**
+2. **`nvg_degrees(y: &Array1<f64>, limit: Option<usize>) -> Array1<usize>`**
    - Sweepline algorithm with optional horizon limit
    - Bounds edges per node when `limit` is set
    - Memory-safe for long series
@@ -100,16 +100,16 @@ degrees = hvg_degrees(time_series)  # Small transfer, no post-processing
 **Exposed to Python in `ts2net_rs/src/lib.rs`:**
 ```rust
 m.add_function(wrap_pyfunction!(hvg_degrees, m)?)?;
-m.add_function(wrap_pyfunction!(nvg_degrees_sweepline, m)?)?;
+m.add_function(wrap_pyfunction!(nvg_degrees, m)?)?;
 ```
 
 **Usage pattern:**
 ```python
-from ts2net_rs import hvg_degrees, nvg_degrees_sweepline
+from ts2net.ts2net_rs import hvg_degrees, nvg_degrees
 
 # Compute degrees directly
 degrees_hvg = hvg_degrees(time_series)
-degrees_nvg = nvg_degrees_sweepline(time_series, limit=2000)
+degrees_nvg = nvg_degrees(time_series, limit=2000)
 
 # Compute metrics
 avg_degree = np.mean(degrees_hvg)

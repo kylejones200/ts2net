@@ -1,13 +1,3 @@
-# LEGACY FILE - DO NOT USE
-# This file is kept for reference only. The project now uses uv and pyproject.toml.
-# Documentation dependencies should be installed via: uv sync --group dev
-# See MIGRATION_UV.md for migration instructions.
-
+# Used by Read the Docs, which installs ts2net itself beside these
 sphinx>=7.0
 sphinx-rtd-theme>=2.0
-nbsphinx>=0.9
-numpy>=1.23
-networkx>=3.0
-pandas>=1.5
-matplotlib>=3.8
-ipython>=8.0

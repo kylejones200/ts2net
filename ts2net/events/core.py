@@ -49,18 +49,19 @@ def events_from_ts(
         events = np.where(x > thresh)[0]
     elif method == "peaks":
         if thresh is None:
-            thresh = 0.5  # Default relative height for peak detection
+            # In units of the series. 0.5 for a series of mean 0 and variance 1.
+            thresh = np.mean(x) + 0.5 * np.std(x)
         events, _ = find_peaks(x, height=thresh, distance=min_separation)
     else:
         raise ValueError(f"Unknown event detection method: {method}")
 
     # Ensure minimum separation
     if len(events) > 1 and min_separation > 1:
-        mask = np.ones(len(events), dtype=bool)
-        for i in range(1, len(events)):
-            if events[i] - events[i - 1] < min_separation:
-                mask[i] = False
-        events = events[mask]
+        kept = [events[0]]
+        for event in events[1:]:
+            if event - kept[-1] >= min_separation:
+                kept.append(event)
+        events = np.array(kept, dtype=events.dtype)
 
     return events
 
@@ -120,7 +121,8 @@ def tssim_event_sync(
     # Normalize by number of events
     q12 = c12 / n2 if n2 > 0 else 0.0
     q21 = c21 / n1 if n1 > 0 else 0.0
-    q = (c12 + c21) / (n1 + n2) if (n1 + n2) > 0 else 0.0
+    # Quian Quiroga et al. (2002), 1 if every event has its partner
+    q = (c12 + c21) / np.sqrt(n1 * n2)
 
     return q12, q21, q
 

@@ -118,18 +118,18 @@ def edge_persistence(
 @dataclass
 class RollingGraphSequence:
     """
-      Graph sequence built from sliding windows over one time series.
+    Graph sequence built from sliding windows over one time series.
 
-      Parameters
-      ----------
-      method : str
-          Builder: ``hvg``, ``nvg``, ``recurrence``, ``transition``.
-      window, step : int
-          Sliding window width and step.
-      output : str
-          Builder output mode (``stats``, ``degrees``, ``edges``).
-    builder_kwargs
-          Extra arguments for the network builder.
+    Parameters
+    ----------
+    method : str
+        Builder: ``hvg``, ``nvg``, ``recurrence``, ``transition``.
+    window, step : int
+        Sliding window width and step.
+    output : str
+        Builder output mode (``stats``, ``degrees``, ``edges``).
+    builder_kwargs : dict
+        Extra arguments for the network builder.
     """
 
     method: BuilderMethod = "hvg"

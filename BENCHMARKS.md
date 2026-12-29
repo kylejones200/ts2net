@@ -16,9 +16,10 @@ Key Achievements:
 > edges that repeated values should block, which pushed the mean degree of
 > quantized data toward 4 whatever its structure. Treat the HVG columns for
 > Morocco and Spain as unreliable, along with Morocco's recurrence columns,
-> which were computed without the embedding they name. Transition edge counts
-> in both are double the true number. The NVG columns are sound, because these
-> scripts called a kernel that was already strict.
+> which were computed without the embedding they name. Transition columns
+> in both come from a network that chained three patterns into each node, with
+> edges counted twice. The NVG columns are sound apart from decimal rounding,
+> because these scripts called a kernel that was already strict.
 >
 > To rerun, set `MOROCCO_DATA_PATH` or `SPAIN_DATA_PATH` and run the
 > `analyze_*.py` script in the experiment folder.

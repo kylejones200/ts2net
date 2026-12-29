@@ -140,9 +140,11 @@ pkg = build_decision_package(
 )
 print(pkg.to_markdown())
 print()
-print("--- Rolling correlation network (last window) ---")
-G = rolling_correlation_network(X[-80:], threshold=0.3)
-print(f"Nodes: {G.number_of_nodes()}, edges: {G.number_of_edges()}")""",
+networks = rolling_correlation_network(
+    X.T, window=100, step=100, rule="threshold", threshold=0.7
+)
+for i, (G, C) in enumerate(networks):
+    print(f"Steps {100 * i} to {100 * i + 99}, r = {C[0, 1]:+.2f}, {G.number_of_edges()} links")""",
     },
     "observability_services.ipynb": {
         "title": "Observability — Service Dependencies & Incident Precursors",

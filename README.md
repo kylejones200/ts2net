@@ -174,9 +174,10 @@ import networkx as nx
 print(nx.average_clustering(G))
 ```
 
-## Structural Decomposition and Residual Topology
+## Structural Decomposition
 
-For time series with predictable structure (seasonality, trends), decompose first, then analyze the residual:
+For series with seasons or trends, remove them first, then analyze what the model
+could not predict:
 
 ```python
 from ts2net.bsts import features, BSTSSpec
@@ -193,13 +194,15 @@ result = features(x, methods=['hvg', 'transition'], bsts=spec)
 # Access three feature blocks
 raw_stats = result.raw_stats              # Basic series statistics
 structural_stats = result.structural_stats # Component variances, seasonal strength
-residual_network_stats = result.residual_network_stats  # Network features from residual
+residual_network_stats = result.residual_network_stats  # Networks of the one-step errors
 ```
 
-**Use cases:**
-- Compare meters/wells without seasonal confounds
-- Flag series where structural model fails (high residual complexity)
-- Separate predictable structure from irregular dynamics
+To see whether the model is adequate, look at
+`structural_stats["innovation_lag1_autocorr"]`, which is near zero if it is. The mean
+degree is a poor check. Leaving out a whole random walk moved it from 3.98 to 3.95.
+
+Fitting takes about 10 seconds for 1,500 hourly samples with both cycles. For long
+series set `BSTSSpec(fit_points=2000)`, which estimates on part and applies to all.
 
 **Installation:** BSTS requires the `[bsts]` extra (statsmodels is not in the core install):
 
@@ -217,9 +220,12 @@ row per window. It reads NumPy arrays, pandas and polars frames, and Arrow
 tables.
 
 ```python
+import numpy as np
+import pandas as pd
 from ts2net import window_features
 
-f = window_features(df[["vibration", "pressure"]], window=256, step=64)
+df = pd.DataFrame(np.random.randn(5000, 2), columns=["vibration", "pressure"])
+f = window_features(df, window=256, step=64)
 f["degree_entropy"]      # (n_windows, n_channels)
 f.to_pandas()            # long form, with the sample range of each window
 ```
@@ -294,6 +300,7 @@ nvg = NVG(weighted=False, limit=5000, max_edges=1_000_000, output="degrees")
 nvg.build(x)
 
 # Uneven sampling, with numbers or dates
+timestamps = np.sort(np.random.rand(len(x)))
 NVG().build(x, t=timestamps)
 
 # Or with memory limit
@@ -334,7 +341,9 @@ Symbolizers:
 - `'ordinal'`: ordinal patterns
 - `'equal_width'`: equal-width bins
 - `'equal_freq'`: equal-frequency bins (quantiles)
-- `'kmeans'`: k-means clustering
+
+With ordinal patterns each node is one pattern of `order` samples, so `order=3` has at
+most 6 nodes. `tn.states` names them, and edge weights count the steps between them.
 
 ## Compare Methods
 
@@ -372,6 +381,7 @@ from ts2net.stats import coupling_test, hvg_expected_edges, visibility_test
 test = visibility_test(x)          # against a linear process with x's spectrum and values
 print(test.to_pandas())            # observed, null mean, p-value, adjusted p-value
 
+y = np.random.randn(len(x))
 coupling_test(x, y).p_value        # against time-shifted copies
 2 * hvg_expected_edges(x) / len(x) # mean HVG degree of x in random order, ties included
 ```
@@ -390,9 +400,9 @@ from ts2net.multivariate import ts_dist, net_knn
 X = np.random.randn(30, 1000)  # 30 series, 1000 points each
 
 D = ts_dist(X, method='dtw', n_jobs=-1)
-G = net_knn(D, k=5)
+G, A = net_knn(D, k=5)          # a NetworkX graph and its matrix
 
-print(G.n_nodes, G.n_edges)
+print(G.number_of_nodes(), G.number_of_edges())
 ```
 
 Distance methods: `'correlation'`, `'dtw'`, `'nmi'`, `'voi'`, `'es'`, `'vr'`
@@ -417,7 +427,7 @@ Method and comparison with earlier versions are in [BENCHMARKS.md](https://githu
 All methods follow the same pattern:
 
 ```python
-builder = Method(**params)
+builder = HVG()          # or NVG, RecurrenceNetwork, TransitionNetwork
 builder.build(x)
 
 # Access results

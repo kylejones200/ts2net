@@ -60,7 +60,7 @@ def _distance_correlation(x: NDArray[np.float64], y: NDArray[np.float64]) -> flo
     dvar_y = float(np.mean(B * B))
     if dvar_x <= 0 or dvar_y <= 0:
         return 0.0
-    return float(np.sqrt(dcov2 / np.sqrt(dvar_x * dvar_y)))
+    return float(np.sqrt(max(dcov2, 0.0) / np.sqrt(dvar_x * dvar_y)))
 
 
 def correlation_matrix(
@@ -123,11 +123,11 @@ def correlation_network(
     k : int
         Neighbors for k-NN rule.
     threshold : float
-        Minimum |correlation| to keep an edge (``rule="threshold"``).
+        Minimum absolute correlation to keep an edge (``rule="threshold"``).
     epsilon : float
         Maximum correlation distance for epsilon-NN.
     weighted : bool
-        Store |correlation| as edge weight.
+        Store the absolute correlation as edge weight.
 
     Returns
     -------

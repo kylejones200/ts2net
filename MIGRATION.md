@@ -57,6 +57,21 @@ Install feature groups explicitly:
 pip install 'ts2net[pipeline]'   # YAML CLI
 ```
 
+### Results that change in v0.10
+
+Recompute anything stored from these. The [changelog](CHANGELOG.md) says why.
+
+| Used | What to do |
+| --- | --- |
+| `TransitionNetwork` with ordinal patterns | Recompute, or pass `memory=order` for the old nodes |
+| `ts2net.bsts` variances and residual networks | Recompute |
+| SAX symbols or networks | Recompute, every symbol was the same |
+| `similarity_network` on 500 series or more | Recompute, links were missing |
+| `tsdist_dtw` or `dtw_distance` | Recompute, now equal to `ts_dist(X, "dtw")` |
+| `tsdist_es`, `tssim_event_sync`, `tsdist_vr`, soft-DTW | Recompute |
+| Motif counts | Recompute, keys are now independent of node order |
+| HVG or NVG on repeated or decimal values | Recompute |
+
 ### Breaking changes (v0.9 → v1.0)
 
 Visibility graphs of series with repeated or exactly collinear values change,

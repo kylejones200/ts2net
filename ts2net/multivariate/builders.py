@@ -73,72 +73,54 @@ def net_knn(D: NDArray[np.float64], k: int, mutual: bool = False,
     >>> G.number_of_edges()
     30
     """
-    n = D.shape[0]
-    
-    if D.shape != (n, n):
-        raise ValueError(f"D must be square, got shape {D.shape}")
-    
+    D = _square(D)
+    n = len(D)
     if k <= 0 or k >= n:
         raise ValueError(f"k must be in range [1, {n-1}], got {k}")
-    
-    # Create adjacency matrix
-    A = np.zeros((n, n))
-    
-    for i in range(n):
-        # Find k nearest neighbors (excluding self)
-        distances = D[i].copy()
-        distances[i] = np.inf  # Exclude self
-        neighbors = np.argpartition(distances, k - 1)[:k]
-        
-        for j in neighbors:
-            weight = D[i, j] if weighted else 1.0
-            A[i, j] = weight
-    
-    # Apply mutual k-NN constraint
+
+    apart = D.astype(np.float64, copy=True)
+    np.fill_diagonal(apart, np.inf)
+    nearest = np.argpartition(apart, k - 1, axis=1)[:, :k]
+    linked = np.zeros((n, n), dtype=bool)
+    linked[np.arange(n)[:, None], nearest] = True
     if mutual:
-        if directed:
-            A = A * A.T  # Both i→j and j→i must exist
-        else:
-            A = np.minimum(A, A.T)  # Symmetric minimum
-    
-    # For undirected non-mutual, symmetrize
-    if not directed and not mutual:
-        A = np.maximum(A, A.T)
-    
-    # Create graph
-    if directed:
-        G = nx.DiGraph()
+        linked &= linked.T
+    return _network(D, linked, weighted, directed)
+
+
+def _square(dist: NDArray[np.float64]) -> NDArray[np.float64]:
+    dist = np.asarray(dist)
+    if dist.ndim != 2 or dist.shape[0] != dist.shape[1]:
+        raise ValueError(f"D must be square, got shape {dist.shape}")
+    return dist
+
+
+def _network(
+    dist: NDArray[np.float64], linked: NDArray[np.bool_], weighted: bool, directed: bool
+) -> tuple[nx.Graph, np.ndarray]:
+    """
+    Graph and matrix of the pairs marked in ``linked``.
+
+    The mask decides the edges and not the distance, so identical series keep an
+    edge of weight zero. The matrix cannot tell that zero from no edge.
+    """
+    linked = linked.copy()
+    np.fill_diagonal(linked, False)
+    if not directed:
+        linked |= linked.T
+        dist = np.maximum(dist, dist.T)
+    graph = nx.DiGraph() if directed else nx.Graph()
+    graph.add_nodes_from(range(len(dist)))
+    rows, cols = np.nonzero(linked if directed else np.triu(linked))
+    if weighted:
+        graph.add_weighted_edges_from(
+            zip(rows.tolist(), cols.tolist(), dist[rows, cols].tolist(), strict=True)
+        )
     else:
-        G = nx.Graph()
-    
-    G.add_nodes_from(range(n))
-    
-    # Add edges
-    edges = []
-    if directed:
-        for i in range(n):
-            for j in range(n):
-                if A[i, j] > 0:
-                    if weighted:
-                        edges.append((i, j, {'weight': A[i, j]}))
-                    else:
-                        edges.append((i, j))
-    else:
-        # Undirected: only add upper triangle to avoid duplicate edges
-        for i in range(n):
-            for j in range(i + 1, n):
-                if A[i, j] > 0:
-                    if weighted:
-                        edges.append((i, j, {'weight': A[i, j]}))
-                    else:
-                        edges.append((i, j))
-    
-    G.add_edges_from(edges)
-    
-    logger.info(f"Built k-NN network: k={k}, nodes={G.number_of_nodes()}, "
-                f"edges={G.number_of_edges()}, mutual={mutual}, weighted={weighted}")
-    
-    return G, A
+        graph.add_edges_from(zip(rows.tolist(), cols.tolist(), strict=True))
+    matrix = np.where(linked, dist if weighted else 1.0, 0.0)
+    logger.info(f"Built network: {len(dist)} nodes, {graph.number_of_edges()} edges")
+    return graph, matrix
 
 
 def net_enn(D: NDArray[np.float64], epsilon: Optional[float] = None, 
@@ -176,56 +158,13 @@ def net_enn(D: NDArray[np.float64], epsilon: Optional[float] = None,
     >>> # Connect top 30% shortest distances
     >>> G, A = net_enn(D, percentile=30, weighted=False)
     """
-    n = D.shape[0]
-    
-    if D.shape != (n, n):
-        raise ValueError(f"D must be square, got shape {D.shape}")
-    
-    # Determine epsilon
+    D = _square(D)
     if epsilon is None and percentile is None:
         raise ValueError("Must specify either epsilon or percentile")
-    
     if epsilon is None:
-        # Extract upper triangle (excluding diagonal)
-        upper_tri = D[np.triu_indices(n, k=1)]
-        epsilon = np.percentile(upper_tri, percentile)
+        epsilon = np.percentile(D[np.triu_indices(len(D), k=1)], percentile)
         logger.info(f"Using {percentile}th percentile: ε={epsilon:.4f}")
-    
-    # Create adjacency matrix
-    A = np.zeros((n, n))
-    
-    for i in range(n):
-        for j in range(n):
-            if i != j and D[i, j] < epsilon:
-                weight = D[i, j] if weighted else 1.0
-                A[i, j] = weight
-                
-                if not directed:
-                    A[j, i] = weight
-    
-    # Create graph
-    if directed:
-        G = nx.DiGraph()
-    else:
-        G = nx.Graph()
-    
-    G.add_nodes_from(range(n))
-    
-    edges = []
-    for i in range(n):
-        for j in range(n):
-            if A[i, j] > 0 and (directed or j > i):
-                if weighted:
-                    edges.append((i, j, {'weight': A[i, j]}))
-                else:
-                    edges.append((i, j))
-    
-    G.add_edges_from(edges)
-    
-    logger.info(f"Built ε-NN network: ε={epsilon:.4f}, nodes={G.number_of_nodes()}, "
-                f"edges={G.number_of_edges()}, weighted={weighted}")
-    
-    return G, A
+    return _network(D, D < epsilon, weighted, directed)
 
 
 def net_weighted(D: NDArray[np.float64], threshold: Optional[float] = None,
@@ -256,41 +195,9 @@ def net_weighted(D: NDArray[np.float64], threshold: Optional[float] = None,
     >>> D = np.random.rand(10, 10)
     >>> G, A = net_weighted(D, threshold=0.5)
     """
-    n = D.shape[0]
-    
-    if D.shape != (n, n):
-        raise ValueError(f"D must be square, got shape {D.shape}")
-    
-    # Create adjacency matrix
-    A = D.copy()
-    
-    # Apply threshold
-    if threshold is not None:
-        A[A > threshold] = 0.0
-    
-    # Remove diagonal
-    np.fill_diagonal(A, 0.0)
-    
-    # Create graph
-    if directed:
-        G = nx.DiGraph()
-    else:
-        G = nx.Graph()
-    
-    G.add_nodes_from(range(n))
-    
-    edges = []
-    for i in range(n):
-        for j in range(n):
-            if A[i, j] > 0 and (directed or j > i):
-                edges.append((i, j, {'weight': A[i, j]}))
-    
-    G.add_edges_from(edges)
-    
-    logger.info(f"Built weighted network: threshold={threshold}, "
-                f"nodes={G.number_of_nodes()}, edges={G.number_of_edges()}")
-    
-    return G, A
+    D = _square(D)
+    linked = np.isfinite(D) if threshold is None else D <= threshold
+    return _network(D, linked, True, directed)
 
 
 def net_knn_approx(D: NDArray[np.float64], k: int, metric: str = 'precomputed',
@@ -305,7 +212,8 @@ def net_knn_approx(D: NDArray[np.float64], k: int, metric: str = 'precomputed',
     Parameters
     ----------
     D : array (n, n)
-        Distance matrix (if metric='precomputed')
+        Distance matrix (if metric='precomputed'), which is searched exactly,
+        since all distances are already known
         OR raw feature matrix (if metric='euclidean', etc.)
     k : int
         Number of nearest neighbors
@@ -344,6 +252,8 @@ def net_knn_approx(D: NDArray[np.float64], k: int, metric: str = 'precomputed',
     >>> D = ts_dist(X, method='correlation', n_jobs=-1)
     >>> G, A = net_knn_approx(D, k=10, metric='precomputed')
     """
+    if metric == 'precomputed':
+        return net_knn(D, k, weighted=weighted, directed=directed)
     if not HAS_PYNNDESCENT:
         raise ImportError(
             "net_knn_approx requires pynndescent. "
@@ -369,57 +279,30 @@ def net_knn_approx(D: NDArray[np.float64], k: int, metric: str = 'precomputed',
         random_state=42
     )
     
-    # Query k nearest neighbors for each point
-    indices, distances = index.query(D, k=k + 1)  # +1 to exclude self
-    
-    # Build adjacency matrix
-    A = np.zeros((n, n))
-    
+    # One more than needed, since a point usually finds itself
+    indices, distances = index.query(D, k=k + 1)
+    return _found(indices, distances, k, np.inf, weighted, directed)
+
+
+def _found(
+    indices: np.ndarray,
+    distances: np.ndarray,
+    k: int,
+    epsilon: float,
+    weighted: bool,
+    directed: bool,
+) -> tuple[nx.Graph, np.ndarray]:
+    """Network of the ``k`` first hits of each point below ``epsilon``, not itself."""
+    n = len(indices)
+    linked = np.zeros((n, n), dtype=bool)
+    dist = np.zeros((n, n))
     for i in range(n):
-        for j_idx in range(1, k + 1):  # Skip first (self)
-            j = indices[i, j_idx]
-            dist = distances[i, j_idx]
-            
-            weight = dist if weighted else 1.0
-            A[i, j] = weight
-    
-    # Symmetrize for undirected
-    if not directed:
-        A = np.maximum(A, A.T)
-    
-    # Create graph
-    if directed:
-        G = nx.DiGraph()
-    else:
-        G = nx.Graph()
-    
-    G.add_nodes_from(range(n))
-    
-    # Add edges
-    edges = []
-    if directed:
-        for i in range(n):
-            for j in range(n):
-                if A[i, j] > 0:
-                    if weighted:
-                        edges.append((i, j, {'weight': A[i, j]}))
-                    else:
-                        edges.append((i, j))
-    else:
-        for i in range(n):
-            for j in range(i + 1, n):
-                if A[i, j] > 0:
-                    if weighted:
-                        edges.append((i, j, {'weight': A[i, j]}))
-                    else:
-                        edges.append((i, j))
-    
-    G.add_edges_from(edges)
-    
-    logger.info(f"Built approximate k-NN: k={k}, nodes={G.number_of_nodes()}, "
-                f"edges={G.number_of_edges()} (approximate)")
-    
-    return G, A
+        # Among identical points the first hit need not be the point itself.
+        other = np.flatnonzero((indices[i] != i) & (indices[i] >= 0))[:k]
+        other = other[distances[i, other] < epsilon]
+        linked[i, indices[i, other]] = True
+        dist[i, indices[i, other]] = distances[i, other]
+    return _network(dist, linked, weighted, directed)
 
 
 def net_enn_approx(D: NDArray[np.float64], epsilon: Optional[float] = None,
@@ -459,6 +342,8 @@ def net_enn_approx(D: NDArray[np.float64], epsilon: Optional[float] = None,
     -----
     Requires: pip install pynndescent
     """
+    if metric == 'precomputed':
+        return net_enn(D, epsilon, percentile, weighted=weighted, directed=directed)
     if not HAS_PYNNDESCENT:
         raise ImportError(
             "net_enn_approx requires pynndescent. "
@@ -472,16 +357,8 @@ def net_enn_approx(D: NDArray[np.float64], epsilon: Optional[float] = None,
         raise ValueError("Must specify either epsilon or percentile")
     
     if epsilon is None:
-        # If metric is 'precomputed', D is a distance matrix
-        # Otherwise, D is a feature matrix and we need to compute distances first
-        if metric == 'precomputed':
-            upper_tri = D[np.triu_indices(n, k=1)]
-            epsilon = np.percentile(upper_tri, percentile)
-        else:
-            # For feature matrices, compute pairwise distances to determine epsilon
-            from scipy.spatial.distance import pdist, squareform
-            dists = pdist(D, metric=metric)
-            epsilon = np.percentile(dists, percentile)
+        from scipy.spatial.distance import pdist
+        epsilon = np.percentile(pdist(D, metric=metric), percentile)
         logger.info(f"Using {percentile}th percentile: ε={epsilon:.4f}")
     
     logger.info(f"Building approximate ε-NN with pynndescent (n={n}, ε={epsilon:.4f})...")
@@ -498,61 +375,4 @@ def net_enn_approx(D: NDArray[np.float64], epsilon: Optional[float] = None,
     k_query = min(n_neighbors, n - 1)
     indices, distances = index.query(D, k=k_query)
     
-    # Build adjacency matrix
-    A = np.zeros((n, n))
-    
-    # Get actual number of neighbors returned
-    # indices and distances are 2D arrays: (n, k_actual) where k_actual <= k_query
-    max_neighbors = indices.shape[1]
-    
-    for i in range(n):
-        # Iterate from 1 to max_neighbors-1 (skip first which is self)
-        # Use min to ensure we never exceed bounds
-        for j_idx in range(1, min(max_neighbors, k_query)):
-            if j_idx >= max_neighbors:
-                break
-            j = int(indices[i, j_idx])
-            dist = float(distances[i, j_idx])
-            
-            if dist < epsilon:
-                weight = dist if weighted else 1.0
-                A[i, j] = weight
-    
-    # Symmetrize for undirected
-    if not directed:
-        A = np.maximum(A, A.T)
-    
-    # Create graph
-    if directed:
-        G = nx.DiGraph()
-    else:
-        G = nx.Graph()
-    
-    G.add_nodes_from(range(n))
-    
-    # Add edges
-    edges = []
-    if directed:
-        for i in range(n):
-            for j in range(n):
-                if A[i, j] > 0:
-                    if weighted:
-                        edges.append((i, j, {'weight': A[i, j]}))
-                    else:
-                        edges.append((i, j))
-    else:
-        for i in range(n):
-            for j in range(i + 1, n):
-                if A[i, j] > 0:
-                    if weighted:
-                        edges.append((i, j, {'weight': A[i, j]}))
-                    else:
-                        edges.append((i, j))
-    
-    G.add_edges_from(edges)
-    
-    logger.info(f"Built approximate ε-NN: ε={epsilon:.4f}, nodes={G.number_of_nodes()}, "
-                f"edges={G.number_of_edges()} (approximate)")
-    
-    return G, A
-
+    return _found(indices, distances, k_query, epsilon, weighted, directed)

@@ -57,6 +57,16 @@ Contents:
    references
 
 .. toctree::
+   :maxdepth: 1
+   :caption: Methods
+
+   methods/visibility
+   methods/recurrence
+   methods/inference
+   methods/causal_discovery
+   methods/validation
+
+.. toctree::
    :maxdepth: 2
    :caption: API Reference
 

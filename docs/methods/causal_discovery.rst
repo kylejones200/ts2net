@@ -8,7 +8,7 @@ reports the links that hold.
 
    from ts2net.causal import run_causal_analysis
 
-   found = run_causal_analysis(panel, max_lag=3, series_names=names)
+   found = run_causal_analysis(panel, max_lag=3)
    print(found.summary())
 
 Every link is tested given the past of all other series and corrected for the

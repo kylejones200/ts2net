@@ -3,9 +3,8 @@ Example: BSTS Decomposition and Residual Topology Analysis
 
 Demonstrates structural time series decomposition and residual network analysis:
 - Decompose series into level, trend, and seasonal components
-- Analyze residual with visibility and transition graphs
-- Compare meters/wells without seasonal confounds
-- Flag series where structural model fails (high residual complexity)
+- Check the model with the autocorrelation of its one-step-ahead errors
+- Analyze those errors with visibility and transition graphs
 """
 
 import sys
@@ -87,15 +86,15 @@ def example_smart_meter():
     
     # Interpretation
     seasonal_strength = result.structural_stats.get('seasonal_strength', 0)
-    residual_complexity = result.residual_network_stats.get('hvg', {}).get('avg_degree', 0)
-    
-    logger.info(f"\nInterpretation:")
+    lag1 = result.structural_stats['innovation_lag1_autocorr']
+    logger.info("\nInterpretation:")
     logger.info(f"  Seasonal strength: {seasonal_strength:.2%}")
-    logger.info(f"  Residual complexity (HVG avg degree): {residual_complexity:.2f}")
-    if residual_complexity > 3.5:
-        logger.info("  High residual complexity - structural model may be missing dynamics")
+    logger.info(f"  Autocorrelation left over: {lag1:.3f}")
+    # Two standard errors of the autocorrelation of white noise
+    if abs(lag1) > 2 / np.sqrt(len(x)):
+        logger.info("  The model misses some dependence between samples")
     else:
-        logger.info("  Low residual complexity - structural model captures most dynamics")
+        logger.info("  The model accounts for the dependence between samples")
 
 
 def example_well_production():
@@ -139,18 +138,9 @@ def example_well_production():
     # Display key results
     logger.info("\nKey Statistics:")
     logger.info(f"  Trend variance: {result.structural_stats.get('trend_variance', 0):.4f}")
-    logger.info(f"  Residual std: {result.structural_stats.get('residual_std', 0):.4f}")
-    
-    hvg_stats = result.residual_network_stats.get('hvg', {})
-    logger.info(f"  Residual HVG avg degree: {hvg_stats.get('avg_degree', 0):.2f}")
-    
-    # Flag wells with unstable decline (high residual complexity)
-    residual_complexity = hvg_stats.get('avg_degree', 0)
-    if residual_complexity > 3.5:
-        logger.info("\n  Flag: High residual complexity - decline model may be unstable")
-        logger.info("  Possible causes: regime shifts, operational changes, completion issues")
-    else:
-        logger.info("\n  Decline model stable - residual is mostly noise")
+    lag1 = result.structural_stats['innovation_lag1_autocorr']
+    logger.info(f"  Error variance: {result.structural_stats['error_variance']:.1f}")
+    logger.info(f"  Autocorrelation left over: {lag1:.3f}")
 
 
 def example_windowed_analysis():
@@ -170,15 +160,15 @@ def example_windowed_analysis():
     
     logger.info(f"Generated {len(x)} hourly points ({len(x)/24/365:.1f} years)")
     
-    # Use windowed analysis (auto-enabled for long series)
+    # Estimate on 1,000 hours, then apply to both years
     spec = BSTSSpec(
         level=True,
         seasonal_periods=[24, 168],
-        standardize_residual=True
+        fit_points=1000,
     )
     
-    logger.info("Decomposing with windowed analysis (window=10000)...")
-    result = features(x, methods=['hvg'], bsts=spec, window=10000)
+    logger.info("Decomposing, then graphs over windows of 2,000 hours...")
+    result = features(x, methods=['hvg'], bsts=spec, window=2000)
     
     # Windowed results are aggregated
     hvg_stats = result.residual_network_stats.get('hvg', {})
@@ -201,7 +191,7 @@ def main():
     logger.info("Examples complete!")
     logger.info("\nKey insights:")
     logger.info("- BSTS separates predictable structure from irregular dynamics")
-    logger.info("- Residual topology flags series where structural model fails")
+    logger.info("- One-step-ahead errors show whether the model is adequate")
     logger.info("- Windowed analysis enables analysis of very long series")
 
 

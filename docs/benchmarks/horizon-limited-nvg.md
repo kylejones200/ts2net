@@ -59,7 +59,7 @@ pub fn nvg_edges_sweepline(y: &Array1<f64>) -> Vec<(usize, usize)> {
 
 **New approach (horizon-limited NVG):**
 ```rust
-pub fn nvg_degrees_sweepline(y: &Array1<f64>, limit: Option<usize>) -> Array1<usize> {
+pub fn nvg_degrees(y: &Array1<f64>, limit: Option<usize>) -> Array1<usize> {
     let n = y.len();
     let mut degrees = Array1::<usize>::zeros(n);
     let actual_limit = limit.unwrap_or(n);  // Default to n if no limit
@@ -86,7 +86,7 @@ pub fn nvg_degrees_sweepline(y: &Array1<f64>, limit: Option<usize>) -> Array1<us
 
 **Function signature:**
 ```rust
-pub fn nvg_degrees_sweepline(
+pub fn nvg_degrees(
     y: &Array1<f64>,      // Time series
     limit: Option<usize>  // Optional horizon limit
 ) -> Array1<usize>        // Degree sequence
@@ -94,13 +94,13 @@ pub fn nvg_degrees_sweepline(
 
 **Usage:**
 ```python
-from ts2net_rs import nvg_degrees_sweepline
+from ts2net.ts2net_rs import nvg_degrees
 
 # Unbounded (original behavior)
-degrees = nvg_degrees_sweepline(time_series, None)
+degrees = nvg_degrees(time_series, None)
 
 # Limited to 2000 time steps ahead
-degrees = nvg_degrees_sweepline(time_series, limit=2000)
+degrees = nvg_degrees(time_series, limit=2000)
 ```
 
 **Choosing the limit:**
@@ -158,16 +158,16 @@ degrees = nvg_degrees_sweepline(time_series, limit=2000)
 
 ```python
 # For hourly smart meter data
-degrees = nvg_degrees_sweepline(hourly_series, limit=2000)  # ~83 days
+degrees = nvg_degrees(hourly_series, limit=2000)  # ~83 days
 
 # For daily financial data
-degrees = nvg_degrees_sweepline(daily_series, limit=252)  # ~1 trading year
+degrees = nvg_degrees(daily_series, limit=252)  # ~1 trading year
 
 # For high-frequency data (minutely)
-degrees = nvg_degrees_sweepline(minute_series, limit=1440)  # 1 day
+degrees = nvg_degrees(minute_series, limit=1440)  # 1 day
 
 # Short series (<5k points) - no limit needed
-degrees = nvg_degrees_sweepline(short_series, None)
+degrees = nvg_degrees(short_series, None)
 ```
 
 ## Figure: Scaling Comparison

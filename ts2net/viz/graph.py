@@ -237,7 +237,7 @@ def build_recurrence_graph(
             - "percentile": eps is a percentile in [0, 100].
         metric: Distance metric in state space.
         exclude_diagonal: Remove self edges.
-        theiler_window: Exclude edges for |i - j| <= theiler_window.
+        theiler_window: Exclude edges for ``abs(i - j) <= theiler_window``.
         knn: If > 0, also connect k nearest neighbors per node.
         knn_mode: How to apply knn edges.
             - "none": ignore knn parameter.
@@ -599,7 +599,7 @@ def build_ordinal_partition_graph(
     
     for i, window in enumerate(embedded):
         # Get permutation pattern (argsort gives ranks)
-        pattern = tuple(np.argsort(window))
+        pattern = tuple(np.argsort(window, kind="stable").tolist())
         patterns.append(pattern)
         
         # Track unique patterns

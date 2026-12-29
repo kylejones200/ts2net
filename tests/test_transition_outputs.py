@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from itertools import permutations
+
 import numpy as np
 import pytest
 
 from ts2net import HVG, RecurrenceNetwork, TransitionNetwork, build_windows
 from ts2net.config import TransitionConfig
+from ts2net.core.transition import TransitionNetwork as PartitionNetwork
 from ts2net.core.transition import ordinal_patterns
 from ts2net.factory import create_graph_builder
+from ts2net.viz.graph import build_ordinal_partition_graph
 
 
 @pytest.fixture
@@ -75,3 +80,51 @@ def test_symbolizers_differ_on_skewed_data(series):
 def test_unsupported_arguments_are_errors(series, bad):
     with pytest.raises(ValueError):
         TransitionNetwork(**bad).build(series)
+
+
+def test_nodes_are_patterns_and_weights_are_counts(series):
+    """Order was used twice, so order 3 gave 54 nodes for 6 patterns."""
+    tn = TransitionNetwork(order=3).build(series)
+    assert (tn.n_nodes, tn.n_edges) == (6, 18)
+    assert sorted(tn.states) == sorted(permutations(range(3)))
+    path = [tuple(np.argsort(series[i : i + 3]).tolist()) for i in range(198)]
+    expected = Counter(zip(path[:-1], path[1:], strict=True))
+    found = {(tn.states[i], tn.states[j]): w for i, j, w in tn.edges}
+    assert found == expected
+    dense = tn.adjacency_matrix(format="dense")
+    assert dense.shape == (6, 6) and dense.sum() == 197
+    assert tn.as_networkx().number_of_nodes() == 6
+
+
+def test_memory_chains_symbols(series):
+    chained = TransitionNetwork(order=3, memory=3).build(series)
+    assert chained.n_nodes == len(set(ordinal_blocks(series, 3, 3)))
+    assert all(len(state) == 3 and len(state[0]) == 3 for state in chained.states)
+    bins = TransitionNetwork("equal_freq", order=2, bins=4).build(series)
+    assert bins.n_nodes == 16
+    single = TransitionNetwork("equal_freq", memory=1, bins=4).build(series)
+    assert len(single.states) == 4
+    with pytest.raises(ValueError):
+        TransitionNetwork(memory=0).build(series)
+
+
+def ordinal_blocks(x, order, memory):
+    labels = ordinal_patterns(x, order).tolist()
+    return [tuple(labels[i : i + memory]) for i in range(len(labels) - memory + 1)]
+
+
+def test_entropy_rate_of_noise_is_known():
+    """A fourth independent value makes the three next patterns 1/4, 1/4, 1/2 likely."""
+    x = np.random.default_rng(5).normal(size=50_000)
+    tn = PartitionNetwork(symbolizer="ordinal", order=3, partition_mode=True)
+    tn.fit_transform(x)
+    assert tn.entropy_rate() == pytest.approx(1.5, abs=0.005)
+
+
+def test_same_network_as_the_plot(series):
+    drawn = build_ordinal_partition_graph(series, embed_dim=3)
+    built = TransitionNetwork(order=3).build(series)
+    assert (drawn.graph.number_of_nodes(), drawn.graph.number_of_edges()) == (
+        built.n_nodes,
+        built.n_edges,
+    )

@@ -251,16 +251,14 @@ class TestTransitionNetworkCorrectness:
         """
         x = [0.5, 0.3, 0.7, 0.2, 0.8, 0.4, 0.9]
 
-        Implementation note: TransitionNetwork builds a HIGHER-ORDER Markov model.
-        With order=2 (ordinal window size 2 → up/down patterns):
-          Digitised:  [down, up, down, up, down, up]  = [0, 1, 0, 1, 0, 1]
-          Sequences:  [0,1,0], [1,0,1], [0,1,0], [1,0,1]
-          Nodes (pairs): (0,1) and (1,0) → exactly 2 distinct 2-tuples
+        Patterns of two samples run down, up, down, up, down, up. That is two
+        nodes, three steps from down to up and two from up to down.
         """
         x = np.array([0.5, 0.3, 0.7, 0.2, 0.8, 0.4, 0.9])
         tn = TransitionNetwork(symbolizer="ordinal", order=2).build(x)
         assert tn.n_nodes == 2, f"Expected 2 pattern-pair nodes, got {tn.n_nodes}"
-        assert tn.n_edges == 2, f"Expected 2 directed edges, got {tn.n_edges}"
+        assert tn.states == [(1, 0), (0, 1)]
+        assert tn.edges == [(0, 1, 3.0), (1, 0, 2.0)]
 
     def test_constant_series_single_pattern(self):
         """

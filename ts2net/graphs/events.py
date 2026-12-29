@@ -104,7 +104,7 @@ def event_sync_network(
     Multivariate event synchronization network.
 
     Nodes represent time series; edge weight is event synchronization ``q``
-  from ``tssim_event_sync``. Distance = ``1 - q``.
+    from ``tssim_event_sync``. Distance = ``1 - q``.
 
     Parameters
     ----------
@@ -154,10 +154,7 @@ def event_sync_network(
     if rule == "knn":
         G, _ = net_knn(D, k=validate_positive_int("k", k), weighted=True)
     elif rule == "threshold":
-        mask = sync >= threshold
-        np.fill_diagonal(mask, False)
-        D_thr = np.where(mask, D, 0.0)
-        G, _ = net_weighted(D_thr, directed=False)
+        G, _ = net_weighted(D, threshold=1 - threshold)
     elif rule == "complete":
         G, _ = net_weighted(D, directed=False)
     else:

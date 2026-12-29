@@ -80,6 +80,22 @@ jobs:
         env:
           TS2NET_CI_SMOKE: "1"
         run: uv run python benchmarks/when_graphs_win.py
+      - name: Documentation builds without warnings
+        # Builds against the installed package. Autodoc only warns
+        # when an import fails, which once left every API page empty.
+        run: |
+          uv build --wheel -o /tmp/docs-wheel
+          uv venv /tmp/docs-env
+          uv pip install --python /tmp/docs-env/bin/python -r docs/requirements.txt statsmodels plotly polars /tmp/docs-wheel/*.whl
+          cd docs && /tmp/docs-env/bin/python -m sphinx -W --keep-going -b html . /tmp/docs-html
+      - name: Examples run
+        env:
+          MPLBACKEND: Agg
+        run: |
+          for f in examples/*.py examples/recipes/[a-z]*.py; do
+            echo "== $f"
+            timeout 120 uv run python "$f" > /tmp/example.txt 2>&1 || { tail -20 /tmp/example.txt; exit 1; }
+          done
       - name: Run tests
         env:
           PYTHONHASHSEED: "0"

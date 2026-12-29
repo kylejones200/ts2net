@@ -3,15 +3,13 @@ Dynamic Time Warping (DTW) distance.
 
 Preference order for pairwise distance computation (``auto`` / default):
   1. ts2net_rs.cdist_dtw  — Rust, parallel, Sakoe-Chiba band support
-  2. tslearn.metrics.cdist_dtw — C, fast, no band parameter
+  2. tslearn.metrics.cdist_dtw — compiled, fast
   3. _dtw_pure_python      — fallback, O(n·m) per pair, slow for large n
 
 Set ``TS2NET_BACKEND`` or pass ``backend=`` to override.
 """
 
 from __future__ import annotations
-
-from typing import Optional
 
 import numpy as np
 from numpy.typing import NDArray
@@ -54,7 +52,7 @@ def get_dtw_backend(requested: str = "auto") -> str:
 
 def cdist_dtw(
     X: NDArray[np.float64],
-    band: Optional[int] = None,
+    band: int | None = None,
     *,
     backend: str = "auto",
 ) -> NDArray[np.float64]:
@@ -67,8 +65,7 @@ def cdist_dtw(
         Each row is one time series.
     band : int, optional
         Sakoe-Chiba bandwidth (maximum allowed warping). ``None`` means
-        unconstrained warping. Only honoured by the Rust backend; tslearn
-        and the pure-Python fallback ignore it silently.
+        unconstrained warping.
     backend : str, default ``auto``
         ``rust`` | ``numba`` (tslearn) | ``python``.
 
@@ -87,14 +84,14 @@ def cdist_dtw(
         return np.asarray(fn(X, band=band), dtype=np.float64)
 
     if name == "tslearn":
-        return np.asarray(fn(X), dtype=np.float64)
+        return np.asarray(fn(X, sakoe_chiba_radius=band), dtype=np.float64)
 
-    return _cdist_python(X)
+    return _cdist_python(X, band)
 
 
 def cdist_dtw_chunked(
     X: NDArray[np.float64],
-    band: Optional[int] = None,
+    band: int | None = None,
     *,
     chunk_size: int = _DEFAULT_CHUNK_SIZE,
     backend: str = "auto",
@@ -138,29 +135,44 @@ def cdist_dtw_chunked(
 def dtw_distance(
     x: NDArray[np.float64],
     y: NDArray[np.float64],
+    band: int | None = None,
 ) -> float:
     """
-    DTW distance between two time series (pairwise scalar).
+    DTW distance between two time series, which may differ in length.
 
-    For batch computation prefer ``cdist_dtw`` which uses the Rust backend.
+    The root of the least sum of squared differences along a warping path. Every
+    backend computes this same quantity. A band narrower than the difference in
+    length is widened to it.
     """
-    x = np.asarray(x, dtype=np.float64)
-    y = np.asarray(y, dtype=np.float64)
+    x = np.ascontiguousarray(x, dtype=np.float64)
+    y = np.ascontiguousarray(y, dtype=np.float64)
+    try:
+        from ts2net_rs import cdist_dtw_rectangular
+    except ImportError:
+        return _dtw_python(x, y, band)
+    return float(cdist_dtw_rectangular(x[None, :], y[None, :], band=band)[0, 0])
+
+
+def _dtw_python(
+    x: NDArray[np.float64], y: NDArray[np.float64], band: int | None = None
+) -> float:
     n, m = len(x), len(y)
+    width = max(n, m) if band is None else max(band, abs(n - m))
     dp = np.full((n + 1, m + 1), np.inf)
     dp[0, 0] = 0.0
     for i in range(1, n + 1):
-        for j in range(1, m + 1):
-            cost = abs(x[i - 1] - y[j - 1])
+        for j in range(max(1, i - width), min(m, i + width) + 1):
+            cost = (x[i - 1] - y[j - 1]) ** 2
             dp[i, j] = cost + min(dp[i - 1, j], dp[i, j - 1], dp[i - 1, j - 1])
-    return float(dp[n, m])
+    return float(np.sqrt(dp[n, m]))
 
 
-def _cdist_python(X: NDArray[np.float64]) -> NDArray[np.float64]:
+def _cdist_python(
+    X: NDArray[np.float64], band: int | None = None
+) -> NDArray[np.float64]:
     n = len(X)
     D = np.zeros((n, n))
     for i in range(n):
         for j in range(i + 1, n):
-            d = dtw_distance(X[i], X[j])
-            D[i, j] = D[j, i] = d
+            D[i, j] = D[j, i] = _dtw_python(X[i], X[j], band)
     return D

@@ -8,37 +8,35 @@ See also `GALLERY.md <https://github.com/kylejones200/ts2net/blob/main/examples/
 Notebooks
 ---------
 
-Interactive Jupyter notebooks are available for hands-on learning:
-
-.. toctree::
-   :maxdepth: 1
-   
-   ../examples/quick_start.ipynb
-   ../examples/unified_graphs_example.ipynb
-   ../examples/spain_meter_case_study.ipynb
-   ../examples/recipes/industrial_sensors.ipynb
-   ../examples/recipes/energy_production.ipynb
-   ../examples/recipes/finance_regime.ipynb
-   ../examples/recipes/observability_services.ipynb
-   ../examples/recipes/healthcare_trajectory.ipynb
+- `quick_start.ipynb <https://github.com/kylejones200/ts2net/blob/main/examples/quick_start.ipynb>`_
+- `unified_graphs_example.ipynb <https://github.com/kylejones200/ts2net/blob/main/examples/unified_graphs_example.ipynb>`_
+- `spain_meter_case_study.ipynb <https://github.com/kylejones200/ts2net/blob/main/examples/spain_meter_case_study.ipynb>`_
 
 Domain recipes
 --------------
 
-End-to-end workflows (**data → graph → report → decision**). Each script runs
-in under a minute on synthetic data:
+End-to-end workflows from data to decision. Each runs in under a minute on synthetic
+data.
 
 .. code-block:: bash
 
    uv run python examples/recipes/industrial_sensors.py
 
-| Recipe | Domain |
-| ------ | ------ |
-| ``industrial_sensors.py`` | Drift, causal driver, failure precursor |
-| ``energy_production.py`` | Well analogs, abnormal decline |
-| ``finance_regime.py`` | Regime change, rolling correlation |
-| ``observability_services.py`` | Service dependency, incident precursors |
-| ``healthcare_trajectory.py`` | Patient trajectory risk shift |
+.. list-table::
+   :header-rows: 1
+
+   * - Recipe
+     - Domain
+   * - `industrial_sensors.py <https://github.com/kylejones200/ts2net/blob/main/examples/recipes/industrial_sensors.py>`_
+     - Drift, causal driver, failure precursor
+   * - `energy_production.py <https://github.com/kylejones200/ts2net/blob/main/examples/recipes/energy_production.py>`_
+     - Well analogs, abnormal decline
+   * - `finance_regime.py <https://github.com/kylejones200/ts2net/blob/main/examples/recipes/finance_regime.py>`_
+     - Regime change, rolling correlation
+   * - `observability_services.py <https://github.com/kylejones200/ts2net/blob/main/examples/recipes/observability_services.py>`_
+     - Service dependency, incident precursors
+   * - `healthcare_trajectory.py <https://github.com/kylejones200/ts2net/blob/main/examples/recipes/healthcare_trajectory.py>`_
+     - Patient trajectory risk shift
 
 Scripts
 -------

@@ -250,7 +250,8 @@ def transfer_entropy_test(
 
     Past values of ``x`` are exchanged between moments at which the conditions,
     the past of ``y`` and of ``controls``, were nearly the same. That keeps how
-    ``x`` depends on the conditions and removes only what it adds (Runge 2018).
+    ``x`` depends on the conditions and removes only what it adds (Runge 2018). Parameters not listed
+    here are those of :func:`transfer_entropy`.
 
     Parameters
     ----------
@@ -260,8 +261,6 @@ def transfer_entropy_test(
         not validity.
     n_permutations : int, default 199
         The smallest p-value possible is ``1 / (n_permutations + 1)``.
-
-    The other parameters are those of :func:`transfer_entropy`.
 
     Returns
     -------

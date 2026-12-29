@@ -36,6 +36,9 @@ ts2net has no neural network code and does not depend on PyTorch. Every builder
 gives an edge array that these libraries take directly.
 
 ```python
+import numpy as np
+from ts2net import HVG
+
 edges = np.asarray(HVG().build(x).edges)
 edge_index = np.concatenate([edges, edges[:, ::-1]]).T   # both directions
 ```

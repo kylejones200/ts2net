@@ -1,8 +1,8 @@
 """
-Bayesian Structural Time Series (BSTS) decomposition and residual topology analysis.
+Structural time series decomposition, and networks of what it leaves over.
 
-This module provides structural decomposition of time series and network analysis
-of residuals to separate predictable structure from irregular dynamics.
+The model is the one behind Bayesian structural time series (BSTS), fitted here
+by maximum likelihood.
 """
 
 from .decompose import BSTSSpec, decompose

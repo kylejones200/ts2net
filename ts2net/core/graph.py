@@ -149,6 +149,26 @@ class Graph:
             self._out_degrees = out_degrees
         return self._out_degrees
     
+    def weight_summary(self) -> dict:
+        """Spread of the finite edge weights, empty if there are none."""
+        if not self.weighted:
+            return {}
+        if hasattr(self, "_weight_summary_cached"):
+            return self._weight_summary_cached
+        weights = np.array([e[2] for e in self.edges if len(e) == 3], dtype=np.float64)
+        finite = weights[np.isfinite(weights)]
+        if not len(finite):
+            return {}
+        found = {
+            "min_weight": float(finite.min()),
+            "max_weight": float(finite.max()),
+            "mean_weight": float(finite.mean()),
+            "std_weight": float(finite.std()),
+        }
+        if len(finite) < len(weights):
+            found["inf_weight_count"] = len(weights) - len(finite)
+        return found
+
     def adjacency_matrix(
         self, format: str = "sparse"
     ) -> "Union[csr_matrix, coo_matrix, NDArray[np.float64]]":
@@ -418,28 +438,7 @@ class Graph:
             triangles = self._count_triangles()
             stats['triangles'] = triangles
         
-        # Add weight statistics if graph is weighted
-        if self.weighted and len(self.edges) > 0:
-            weights = []
-            for edge in self.edges:
-                if len(edge) == 3:
-                    w = edge[2]
-                    # Skip inf and nan values for statistics
-                    if np.isfinite(w):
-                        weights.append(w)
-            
-            if weights:
-                weights_array = np.array(weights)
-                stats['min_weight'] = float(np.min(weights_array))
-                stats['max_weight'] = float(np.max(weights_array))
-                stats['mean_weight'] = float(np.mean(weights_array))
-                stats['std_weight'] = float(np.std(weights_array)) if len(weights_array) > 1 else 0.0
-                # Count inf/nan weights separately
-                inf_count = sum(1 for edge in self.edges 
-                              if len(edge) == 3 and not np.isfinite(edge[2]))
-                if inf_count > 0:
-                    stats['inf_weight_count'] = inf_count
-        
+        stats.update(self.weight_summary())
         return stats
     
     def _count_triangles(self) -> int:

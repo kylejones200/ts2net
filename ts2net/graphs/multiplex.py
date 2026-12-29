@@ -19,14 +19,14 @@ MergeStrategy = Literal["union", "intersection", "sum"]
 @dataclass
 class MultiplexGraph:
     """
-      Container for named graph layers.
+    Container for named graph layers.
 
-      Attributes
-      ----------
-      layers : dict[str, nx.Graph]
-          Named edge layers.
+    Attributes
+    ----------
+    layers : dict[str, nx.Graph]
+        Named edge layers.
     n_nodes : int
-          Number of nodes (must be consistent across layers).
+        Number of nodes (must be consistent across layers).
     """
 
     layers: dict[str, nx.Graph] = field(default_factory=dict)

@@ -145,13 +145,11 @@ def similarity_network(
         else:
             G, _ = net_knn(D, k=k_val, weighted=weighted)
     elif rule == "epsilon":
-        G, _ = net_enn(D, eps=epsilon, weighted=weighted)
+        G, _ = net_enn(D, epsilon=epsilon, weighted=weighted)
     elif rule == "threshold":
         if threshold is None:
             threshold = np.percentile(D[D > 0], 20) if np.any(D > 0) else 0.5
-        D_thr = D.copy()
-        D_thr[D_thr > threshold] = 0.0
-        G, _ = net_weighted(D_thr, directed=False)
+        G, _ = net_weighted(D, threshold=threshold)
     elif rule == "complete":
         G, _ = net_weighted(D, directed=False)
     else:

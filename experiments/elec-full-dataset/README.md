@@ -24,10 +24,12 @@ extends the file, so counts will differ again on a later one.
 | hvg_avg_degree | 3.374 | 0.537 | 1.960 | 3.217 | 3.587 | 3.747 | 3.969 |
 | nvg_edges | 604.1 | 456.9 | 49.0 | 273.0 | 420.0 | 878.0 | 8,030.0 |
 | nvg_avg_degree | 7.530 | 2.381 | 1.960 | 6.016 | 7.128 | 8.524 | 55.629 |
-| tn_nodes | 36.2 | 12.7 | 1.0 | 28.0 | 38.0 | 47.0 | 54.0 |
-| tn_edges | 63.2 | 32.5 | 1.0 | 39.0 | 57.0 | 90.0 | 146.0 |
+| tn_nodes | 5.9 | 0.6 | 1.0 | 6.0 | 6.0 | 6.0 | 6.0 |
+| tn_edges | 16.1 | 3.2 | 1.0 | 16.0 | 18.0 | 18.0 | 18.0 |
 
-`tn_avg_degree` in the per-series file counts edges in both directions.
+A transition network here has at most 6 nodes and 18 edges, one node for each order
+that three values can take. `tn_avg_degree` in the per-series file counts edges in both
+directions.
 
 ## Effect of the tie correction
 

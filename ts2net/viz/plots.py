@@ -21,9 +21,6 @@ try:
     HAS_SIGNALPLOT = True
 except ImportError:
     HAS_SIGNALPLOT = False
-    # Fallback if signalplot not available
-    import warnings
-    warnings.warn("signalplot not available. Install with: pip install signalplot")
 
 # Default figure sizes (signalplot uses constrained_layout by default)
 FIG_WIDTH = 10

@@ -11,8 +11,15 @@ from scipy.sparse import csr_matrix
 
 
 def ordinal_patterns(x: np.ndarray, order: int, delay: int = 1) -> np.ndarray:
+    """The ordinal pattern starting at each sample, as an integer label."""
+    return label_patterns(x, order, delay)[0]
+
+
+def label_patterns(
+    x: np.ndarray, order: int, delay: int = 1
+) -> tuple[np.ndarray, list[tuple[int, ...]]]:
     """
-    The ordinal pattern starting at each sample, as an integer label.
+    Ordinal pattern labels, and the pattern that each label stands for.
 
     A pattern is the order of ``x[i], x[i + delay], ...`` over ``order``
     samples, equal values keeping their order in time. Labels number the
@@ -20,14 +27,47 @@ def ordinal_patterns(x: np.ndarray, order: int, delay: int = 1) -> np.ndarray:
     """
     states = len(x) - (order - 1) * delay
     if states < 1:
-        return np.empty(0, dtype=np.int64)
+        return np.empty(0, dtype=np.int64), []
     windows = x[np.arange(states)[:, None] + np.arange(order) * delay]
     ranked = np.argsort(windows, axis=1, kind="stable")
     labels: dict[tuple[int, ...], int] = {}
-    return np.array(
+    found = np.array(
         [labels.setdefault(tuple(row), len(labels)) for row in ranked.tolist()],
         dtype=np.int64,
     )
+    return found, list(labels)
+
+
+def count_transitions(
+    symbols: np.ndarray, memory: int = 1
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    States of ``memory`` symbols in a row, and the steps between them.
+
+    Returns
+    -------
+    states : array (n_states, memory)
+        Symbols of each state, in order of first appearance.
+    edges : array (n_edges, 2)
+        Distinct steps as pairs of row numbers of ``states``.
+    counts : array (n_edges,)
+        How often each step occurs.
+    """
+    symbols = np.asarray(symbols, dtype=np.int64)
+    if len(symbols) < memory:
+        none = np.empty(0, dtype=np.int64)
+        return none.reshape(0, memory), none.reshape(0, 2), none
+    blocks = np.lib.stride_tricks.sliding_window_view(symbols, memory)
+    states, first, path = np.unique(
+        blocks, axis=0, return_index=True, return_inverse=True
+    )
+    by_time = np.argsort(first)
+    place = np.empty(len(states), dtype=np.int64)
+    place[by_time] = np.arange(len(states))
+    path = place[path.reshape(-1)]
+    steps, counts = np.unique(path[:-1] * len(states) + path[1:], return_counts=True)
+    edges = np.column_stack(np.divmod(steps, len(states)))
+    return states[by_time], edges, counts
 
 
 @dataclass
@@ -38,6 +78,9 @@ class TransitionNetwork:
     
     For ordinal partition networks, set partition_mode=True and symbolizer="ordinal" to enable
     entropy rate computation and pattern motif counting.
+
+    A node is ``memory`` symbols in a row. By default that is one ordinal pattern
+    of ``order`` samples, or ``order`` bins in a row for the binned symbolizers.
     """
     
     n_bins: int = 10
@@ -48,6 +91,7 @@ class TransitionNetwork:
     delay: int = None  # time delay
     tie_rule: str = "stable"  # how to handle ties
     partition_mode: bool = False  # Enable partition-based analysis (entropy, motifs)
+    memory: int = None  # symbols per node, 1 for ordinal and order for bins if None
     
     def __post_init__(self):
         """Validate parameters after initialization."""
@@ -63,6 +107,8 @@ class TransitionNetwork:
             raise ValueError("Order must be at least 1")
         if self.delay is not None and self.delay < 1:
             raise ValueError("Delay must be at least 1")
+        if self.memory is not None and self.memory < 1:
+            raise ValueError("Memory must be at least 1")
         if self.tie_rule != "stable":
             raise ValueError(f"tie_rule must be 'stable', got {self.tie_rule!r}")
     
@@ -104,20 +150,6 @@ class TransitionNetwork:
         """
         return ordinal_patterns(X, self.order, 1 if self.delay is None else self.delay)
     
-    def _create_sequences(self, X: np.ndarray) -> np.ndarray:
-        """Create sequences of specified order.
-        
-        Args:
-            X: Input time series data
-            
-        Returns:
-            np.ndarray: Array of sequences
-        """
-        sequences = []
-        for i in range(len(X) - self.order):
-            sequences.append(X[i:i + self.order + 1].flatten())
-        return np.array(sequences)
-    
     def fit(self, X: np.ndarray) -> 'TransitionNetwork':
         """Fit the transition network to the data.
         
@@ -132,6 +164,13 @@ class TransitionNetwork:
         self._pattern_distribution = None  # Cache for pattern distribution
         return self
     
+    def count(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """States, steps and step counts, see :func:`count_transitions`."""
+        memory = self.memory
+        if memory is None:
+            memory = 1 if self.symbolizer == "ordinal" else self.order
+        return count_transitions(self._digitize(self.X_), memory)
+
     def transform(self) -> nx.DiGraph:
         """Transform the time series into a transition network.
         
@@ -141,34 +180,13 @@ class TransitionNetwork:
         if not hasattr(self, 'X_'):
             raise ValueError("Please fit the model first using .fit()")
             
-        # Digitize the time series
-        digitized = self._digitize(self.X_)
-        
-        # Create sequences
-        sequences = self._create_sequences(digitized)
-        
-        # Create transition counts
-        transition_counts = {}
-        for seq in sequences:
-            source = tuple(seq[:-1])
-            target = tuple(seq[1:])
-            
-            if source not in transition_counts:
-                transition_counts[source] = {}
-            
-            if target not in transition_counts[source]:
-                transition_counts[source][target] = 0
-                
-            transition_counts[source][target] += 1
-        
-        # Create directed graph
+        states, edges, counts = self.count()
+        names = [tuple(row) for row in states.tolist()]
         G = nx.DiGraph()
-        
-        # Add nodes and edges with weights
-        for source, targets in transition_counts.items():
-            for target, weight in targets.items():
-                G.add_edge(source, target, weight=weight)
-        
+        G.add_nodes_from(names)
+        for (i, j), weight in zip(edges.tolist(), counts.tolist(), strict=True):
+            G.add_edge(names[i], names[j], weight=weight)
+
         self._G = G  # Cache graph for partition mode methods
         return G
     

@@ -31,7 +31,7 @@ def sindy_coupling_network(
     result : SINDyResult
         Output of :func:`fit_sindy`.
     threshold : float
-        Minimum |coefficient| to keep an edge.
+        Minimum absolute coefficient to keep an edge.
     linear_only : bool, default True
         If True, only use pure state features (ignore ``x*y``, ``x^2``, etc.).
     include_self : bool, default False

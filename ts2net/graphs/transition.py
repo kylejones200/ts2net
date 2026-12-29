@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.stats import norm
 
 from .._validation import validate_positive_int, validate_series
 from ..api import TransitionNetwork
@@ -47,7 +48,7 @@ def sax_symbolize(
     paa = truncated.mean(axis=1)
 
     # Gaussian breakpoints for equal-frequency bins
-    breakpoints = np.linspace(-np.inf, np.inf, n_bins + 1)[1:-1]
+    breakpoints = norm.ppf(np.linspace(0, 1, n_bins + 1)[1:-1])
     if np.std(paa) > 0:
         z = (paa - paa.mean()) / paa.std()
     else:

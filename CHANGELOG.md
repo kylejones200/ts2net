@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.10.0] - 2026-12-28
+## [0.10.0] - 2026-12-29
 
 The first release on PyPI that can be imported. It also changes results for
 data with repeated values. Read "Fixed (these change results)" before comparing
@@ -56,6 +56,46 @@ See `docs/methods/causal_discovery.rst` for measured error rates and
   relaxing alpha when nothing was found.
 
 ### Fixed (these change results)
+- **`TransitionNetwork` built the wrong ordinal network.** It used `order` twice,
+  for the pattern and again for how many patterns make a node, so order 3 gave up to
+  54 nodes for 6 patterns. Nodes are now patterns, as documented and as in Small
+  (2013). Edges carry transition counts, `states` names the nodes, and
+  `adjacency_matrix()` no longer raises. `memory=order` restores the old nodes. The
+  entropy rate of noise at order 3 now comes out at the exact 1.5 bits.
+- **BSTS variances were wrong.** They were squared on the way out, so a level
+  variance of 0.25 was reported as 0.06, and `error_variance` was always 1.
+  `trend=True` was ignored, as were all seasonal periods but the first, and
+  `robust=True` did nothing. All periods are now fitted together, `robust=True`
+  raises, and `fit_points` keeps long series affordable. `features()` builds its
+  networks on one-step-ahead errors, which are white under the right model where the
+  smoothed residual is not, and raises where it used to return an error string.
+- **SAX put every value in one bin**, since its breakpoints were NaN.
+- **`similarity_network` lost links from 500 series up.** A link was kept only if the
+  series listed first had chosen the other. `rule="epsilon"` always raised.
+- **DTW had two definitions.** `ts_dist` took the root of summed squares and
+  `tsdist_dtw`, `dtw_distance` and the Python fallback summed absolute differences.
+  All now do the former, and every backend honours the band.
+- **Weighted networks dropped links of distance zero**, so identical series were not
+  linked. Mutual directed k-NN squared its weights. `net_kout` could link a series
+  to itself.
+- **Event measures.** `tsdist_es` used the median of the first series as the
+  threshold for both and depended on their order. `tssim_event_sync` gave 0.5 for a
+  train against itself and now gives 1. The default peak threshold was 0.5 whatever
+  the units and is now half a standard deviation above the mean.
+- **Soft-DTW** was clipped at zero, so different series could be at distance 0. It is
+  now the divergence of Blondel et al. (2021), with no optional dependency.
+- **Van Rossum distance** used a kernel that acts before the spike, and the version
+  for spike times raised on NumPy 2.4.
+- **Motifs.** Triad codes depended on node order. Squares were counted as "other",
+  and a triangle with a loose node as a star. Diamonds now have their own entry.
+  `motif_summary` counted wedges inside triangles as open triples.
+- `permutation_entropy` with a delay used every `delay`-th sample instead of
+  embedding.
+- `joint_recurrence_network(directed=True)` dropped half of the links.
+- `cross_visibility_graph` measured `limit` and time weights from the start of each
+  series and not along the joined record.
+- `network_comparison_metrics` always gave a density similarity of 1.
+- `net_knn_approx` and `net_enn_approx` raised for their default metric.
 - **`fit_sindy` returned all zeros for uneven sampling and for Unix
   timestamps**, without a warning. Any increasing times now work. The last
   samples of an evenly spaced record were also differentiated from the wrong
@@ -149,6 +189,8 @@ See `docs/methods/causal_discovery.rst` for measured error rates and
   without saying so. It now raises `ValueError`.
 
 ### Added
+- CI builds the documentation with warnings as errors and runs every example. A test
+  runs the Python blocks of the README and the guides.
 - **`NVG().build(x, t=times)`** for uneven sampling, with numbers or dates.
 - **`docs/energy.rst`** and `examples/energy_gallery.py`, a worked guide on ERCOT and
   EIA data. `benchmarks/science/energy.py` tests 3,822 energy series against linear

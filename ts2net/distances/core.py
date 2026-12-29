@@ -28,7 +28,7 @@ def tsdist_cor(
 
     Args:
         X: Input time series array of shape (n_series, n_timesteps)
-        method: Correlation method ('pearson' or 'spearman')
+        method: Correlation method ('pearson', 'spearman' or 'kendall')
         absolute: If True, use absolute value of correlation
 
     Returns:
@@ -37,7 +37,12 @@ def tsdist_cor(
     if method == "pearson":
         corr = np.corrcoef(X)
     elif method == "spearman":
-        corr, _ = stats.spearmanr(X, axis=1)
+        corr = np.corrcoef(stats.rankdata(X, axis=1))
+    elif method == "kendall":
+        corr = np.eye(len(X))
+        for i in range(len(X)):
+            for j in range(i + 1, len(X)):
+                corr[i, j] = corr[j, i] = stats.kendalltau(X[i], X[j])[0]
     else:
         raise ValueError(f"Unsupported correlation method: {method}")
 
@@ -45,7 +50,7 @@ def tsdist_cor(
         corr = np.abs(corr)
 
     # Convert correlation to distance (0-2 range)
-    return np.sqrt(2 * (1 - corr))
+    return np.sqrt(np.maximum(2 * (1 - corr), 0))
 
 
 def tsdist_ccf(X: np.ndarray, max_lag: int = 10) -> np.ndarray:
@@ -69,7 +74,7 @@ def tsdist_ccf(X: np.ndarray, max_lag: int = 10) -> np.ndarray:
             lags = np.arange(-(len(x) - 1), len(x))
             mask = (lags >= -max_lag) & (lags <= max_lag)
             max_r = np.max(np.abs(ccf[mask])) / (np.std(x) * np.std(y) * len(x))
-            D[i, j] = D[j, i] = np.sqrt(2 * (1 - max_r))
+            D[i, j] = D[j, i] = np.sqrt(max(2 * (1 - max_r), 0))
 
     return D
 
@@ -190,29 +195,24 @@ def tsdist_vr(
     Args:
         t1, t2: Arrays of spike times
         tau: Time constant for exponential kernel
-        T: Total time interval (if None, use max spike time)
+        T: End of the observation (if None, the traces run out in full)
 
     Returns:
-        Van Rossum distance
+        Van Rossum distance, 1 for a single spike against none
     """
-    if T is None:
-        T = (
-            max(np.max(t1) if len(t1) > 0 else 0, np.max(t2) if len(t2) > 0 else 0)
-            + 5 * tau
-        )
+    a, b = np.asarray(t1, dtype=float), np.asarray(t2, dtype=float)
 
-    def spike_kernel(t, spikes):
-        result = np.zeros_like(t)
-        for s in spikes:
-            mask = t >= s
-            result[mask] += np.exp(-(t[mask] - s) / tau)
-        return result
+    def overlap(p: np.ndarray, q: np.ndarray) -> float:
+        # Integral of the product of the two traces up to T, over tau / 2
+        gap = np.abs(p[:, None] - q[None, :])
+        shared = np.exp(-gap / tau)
+        if T is not None:
+            shared = shared - np.exp(-(2 * T - p[:, None] - q[None, :]) / tau)
+        return float(shared.sum())
 
-    t = np.linspace(0, T, 1000)
-    s1 = spike_kernel(t, t1)
-    s2 = spike_kernel(t, t2)
-
-    return np.sqrt(np.trapz((s1 - s2) ** 2, t)) / np.sqrt(tau / 2)
+    if T is not None:
+        a, b = a[a <= T], b[b <= T]
+    return float(np.sqrt(max(overlap(a, a) + overlap(b, b) - 2 * overlap(a, b), 0.0)))
 
 
 def dist_percentile(D: np.ndarray, q: float) -> float:
@@ -294,7 +294,7 @@ def correlation_distance(x: np.ndarray, y: np.ndarray, method: str = "pearson") 
         method: Correlation method ('pearson', 'spearman', 'kendall')
         
     Returns:
-        Correlation distance (1 - |correlation|)
+        Correlation distance, sqrt(2 (1 - |correlation|))
     """
     X = np.array([x, y])
     D = tsdist_cor(X, method=method, absolute=True)

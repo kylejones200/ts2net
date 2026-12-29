@@ -11,7 +11,11 @@ def net_kout(
     weight_fn: Optional[Callable[[float], float]] = None,
 ) -> Tuple[nx.DiGraph, np.ndarray]:
     n = D.shape[0]
-    idx = np.argsort(D, axis=1)[:, 1 : k + 1]
+    if k < 1 or k >= n:
+        raise ValueError(f"k must be in range [1, {n - 1}], got {k}")
+    apart = np.array(D, dtype=float)
+    np.fill_diagonal(apart, np.inf)
+    idx = np.argsort(apart, axis=1, kind="stable")[:, :k]
     A = np.zeros((n, n), float)
     for i in range(n):
         for j in idx[i]:

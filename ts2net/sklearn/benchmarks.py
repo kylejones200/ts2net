@@ -78,7 +78,7 @@ def tsfresh_baseline_features(
     """
     Extract tsfresh features (optional dependency).
 
-  Requires ``pip install ts2net[tsfresh]`` or ``pip install tsfresh``.
+    Requires ``pip install ts2net[tsfresh]`` or ``pip install tsfresh``.
 
     Parameters
     ----------

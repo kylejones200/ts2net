@@ -87,22 +87,21 @@ def process_series(series_id: str, series_data: np.ndarray, config: PipelineConf
                 trend=bsts_config.trend,
                 seasonal_periods=bsts_config.seasonal_periods,
                 robust=bsts_config.robust,
-                standardize_residual=bsts_config.standardize_residual
+                standardize_residual=bsts_config.standardize_residual,
+                fit_points=bsts_config.max_points,
             )
             
-            # Determine window mode if series is too long
             window = bsts_config.window
-            if window is None and len(series_data) > bsts_config.max_points:
-                window = bsts_config.max_points  # Auto-enable windowing for long series
             
             # Get enabled graph methods
             graphs = config.graphs
             enabled_methods = [
                 'hvg' if graphs.hvg.enabled else None,
                 'nvg' if graphs.nvg.enabled else None,
-                'recurrence' if graphs.recurrence.enabled else None,
                 'transition' if graphs.transition.enabled else None,
             ]
+            if graphs.recurrence.enabled:
+                logger.warning(f"{series_id}: recurrence is not available with BSTS")
             enabled_methods = [m for m in enabled_methods if m is not None]
             if not enabled_methods:
                 enabled_methods = ['hvg', 'transition']  # Default
@@ -126,9 +125,9 @@ def process_series(series_id: str, series_data: np.ndarray, config: PipelineConf
         except ImportError:
             logger.warning(f"{series_id}: statsmodels not available, skipping BSTS")
         except Exception as e:
-            logger.warning(f"{series_id} BSTS: {e}")
-            if config.logging.log_errors:
-                result['bsts_error'] = str(e)
+            # The graphs below then describe the raw series, so always say why.
+            logger.warning(f"{series_id} BSTS failed, using the raw series: {e}")
+            result['bsts_error'] = str(e)
     
     # Standard graph analysis (only if BSTS not enabled)
     # If BSTS is enabled, residual network stats are already computed

@@ -710,20 +710,21 @@ def cao_e1_e2(x: np.ndarray, m_max: int = 10, tau: int = 1):
 
 
 def permutation_entropy(x: np.ndarray, order: int = 3, delay: int = 1) -> float:
-    # Use ordinal patterns from core module
-    from ..core import _ordinal_patterns
-    
-    # Apply delay if needed
-    if delay > 1:
-        x = x[::delay]
-    pats = _ordinal_patterns(x, order)
-    import math
-    K = math.factorial(order)
-    counts = np.bincount(pats, minlength=K).astype(float)
-    p = counts / counts.sum() if counts.sum() > 0 else counts
-    p = p[p > 0]
-    H = -np.sum(p * np.log(p))
-    return float(H / np.log(K))
+    """
+    Entropy of the ordinal patterns of ``x``, from 0 to 1.
+
+    Bandt and Pompe (2002). Patterns take ``order`` samples ``delay`` apart and
+    start at every sample. Equal values rank in order of time.
+    """
+    from ..core.transition import ordinal_patterns
+
+    if order < 2:
+        raise ValueError("order must be >= 2")
+    labels = ordinal_patterns(np.asarray(x, dtype=float), order, delay)
+    if len(labels) == 0:
+        raise ValueError("Series too short for chosen order.")
+    p = np.bincount(labels) / len(labels)
+    return float(-(p * np.log(p)).sum() / math.log(math.factorial(order))) + 0.0
 
 
 def rqa_full(A: np.ndarray, lmin: int = 2, vmin: int = 2) -> dict:

@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import dataclass, fields
-from itertools import combinations
+from itertools import combinations, permutations
 from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence, Tuple, Union, Callable
 
 # Third-party imports
@@ -213,7 +213,8 @@ def motif_summary(G: Union[nx.Graph, nx.DiGraph]) -> dict:
     W = wedge_count(und)
     n = und.number_of_nodes()
     N3 = n * (n - 1) * (n - 2) // 6
-    S = max(N3 - (T + W), 0)
+    # Each triangle holds three wedges, so W - 3T triples are open.
+    S = N3 - T - (W - 3 * T)
     return {"triangles": T, "wedges": W, "other_3_node": S, "N3": N3}
 
 
@@ -282,27 +283,32 @@ def directed_3node_motifs(
     if not G.is_directed():
         raise ValueError("Graph must be directed.")
     counts = {}
-    total = 0
     for trio in _sampled_combinations(G.nodes(), 3, max_samples, seed):
-        sub = G.subgraph(trio).copy()
-        if not nx.is_weakly_connected(sub):
-            continue
-        mapping = dict(zip(sub.nodes(), range(3)))
-        sub = nx.relabel_nodes(sub, mapping)
-        bits = [
-            int(sub.has_edge(0, 1)),
-            int(sub.has_edge(0, 2)),
-            int(sub.has_edge(1, 0)),
-            int(sub.has_edge(1, 2)),
-            int(sub.has_edge(2, 0)),
-            int(sub.has_edge(2, 1)),
-        ]
-        code = "".join(map(str, bits))
-        counts[code] = counts.get(code, 0) + 1
-        total += 1
-    if total == 0:
-        return {}
+        code = _triad_code(G, trio)
+        if code is not None:
+            counts[code] = counts.get(code, 0) + 1
+    total = sum(counts.values())
     return {k: {"count": v, "freq": v / total} for k, v in counts.items()}
+
+
+def _triad_code(graph: nx.DiGraph, trio) -> str | None:
+    """
+    Name of a connected triad, the same however its nodes are ordered.
+
+    The largest of the six codes 01 02 10 12 20 21, one per order of the nodes.
+    """
+    links = {(u, v) for u in trio for v in trio if u != v and graph.has_edge(u, v)}
+    if len({frozenset(link) for link in links}) < 2:
+        return None
+    return max(
+        "".join(
+            "1" if (p[i], p[j]) in links else "0"
+            for i in range(3)
+            for j in range(3)
+            if i != j
+        )
+        for p in permutations(trio)
+    )
 
 
 def _deg_seq(sub: nx.Graph) -> List[int]:

@@ -11,6 +11,7 @@ from numpy.typing import NDArray
 
 from .decompose import BSTSSpec, decompose, DecompositionResult
 from ..api import HVG, NVG, TransitionNetwork
+from ..stats import hvg_expected_edges
 
 
 @dataclass
@@ -24,7 +25,10 @@ class FeaturesResult:
     structural_stats : dict
         Structural component statistics (variances, seasonal strength, etc.)
     residual_network_stats : dict
-        Network statistics computed on residual (HVG, NVG, transition)
+        Network statistics of the innovations, the one-step-ahead errors of the
+        model (HVG, NVG, transition), or of the raw series without a model. For
+        HVG, ``expected_avg_degree`` is the mean degree of the same values in
+        random order, which is what a model that misses nothing gives.
     """
     raw_stats: Dict[str, Any]
     structural_stats: Dict[str, Any]
@@ -47,35 +51,19 @@ def _compute_raw_stats(series: NDArray[np.float64]) -> Dict[str, float]:
 
 def _compute_structural_stats(decomp: DecompositionResult) -> Dict[str, Any]:
     """Compute statistics of structural components."""
+    steps = decomp.innovations[np.isfinite(decomp.innovations)]
+    lag1 = np.corrcoef(steps[:-1], steps[1:])[0, 1]
     stats = {
         'level_variance': decomp.level_variance,
         'error_variance': decomp.error_variance,
-        'residual_std': float(np.std(decomp.residual)),
-        'residual_mean': float(np.mean(decomp.residual)),
+        # Near zero if the model captures the dependence between samples.
+        'innovation_lag1_autocorr': float(np.nan_to_num(lag1)),
     }
-    
-    # Lag-1 autocorrelation of residual (whiteness proxy)
-    if len(decomp.residual) > 1:
-        lag1_corr = np.corrcoef(decomp.residual[:-1], decomp.residual[1:])[0, 1]
-        stats['residual_lag1_autocorr'] = float(lag1_corr) if not np.isnan(lag1_corr) else 0.0
-    else:
-        stats['residual_lag1_autocorr'] = 0.0
-    
     if decomp.trend_variance is not None:
         stats['trend_variance'] = decomp.trend_variance
-    
     if decomp.seasonal_variance:
         stats['seasonal_variance'] = decomp.seasonal_variance
-        # Compute seasonal strength (variance ratio)
-        total_variance = decomp.level_variance + decomp.error_variance
-        if decomp.trend_variance:
-            total_variance += decomp.trend_variance
-        seasonal_var_sum = sum(decomp.seasonal_variance.values())
-        if total_variance > 0:
-            stats['seasonal_strength'] = float(seasonal_var_sum / total_variance)
-        else:
-            stats['seasonal_strength'] = 0.0
-    
+        stats['seasonal_strength'] = decomp.seasonal_strength
     return stats
 
 
@@ -85,50 +73,27 @@ def _compute_network_stats(
     nvg_limit: Optional[int] = None
 ) -> Dict[str, Any]:
     """Compute network statistics on residual."""
+    unknown = set(methods) - {'hvg', 'nvg', 'transition'}
+    if unknown:
+        raise ValueError(f"unknown methods {sorted(unknown)}")
     stats = {}
-    
     if 'hvg' in methods:
-        try:
-            hvg = HVG(output='stats')
-            hvg.build(residual)
-            hvg_stats = hvg.stats()
-            stats['hvg'] = {
-                'n_nodes': hvg_stats['n_nodes'],
-                'n_edges': hvg_stats['n_edges'],
-                'avg_degree': hvg_stats['avg_degree'],
-                'density': hvg_stats['density']
-            }
-        except Exception as e:
-            stats['hvg_error'] = str(e)
-    
+        stats['hvg'] = _pick(HVG(output='stats').build(residual))
+        stats['hvg']['expected_avg_degree'] = (
+            2 * hvg_expected_edges(residual) / len(residual)
+        )
     if 'nvg' in methods:
-        try:
-            nvg = NVG(output='stats', limit=nvg_limit or 3000)
-            nvg.build(residual)
-            nvg_stats = nvg.stats()
-            stats['nvg'] = {
-                'n_nodes': nvg_stats['n_nodes'],
-                'n_edges': nvg_stats['n_edges'],
-                'avg_degree': nvg_stats['avg_degree'],
-                'density': nvg_stats['density']
-            }
-        except Exception as e:
-            stats['nvg_error'] = str(e)
-    
+        stats['nvg'] = _pick(NVG(output='stats', limit=nvg_limit or 3000).build(residual))
     if 'transition' in methods:
-        try:
-            tn = TransitionNetwork(symbolizer='ordinal', order=3, output='stats')
-            tn.build(residual)
-            tn_stats = tn.stats()
-            stats['transition'] = {
-                'n_nodes': tn_stats['n_nodes'],
-                'n_edges': tn_stats['n_edges'],
-                'avg_degree': tn_stats['avg_degree']
-            }
-        except Exception as e:
-            stats['transition_error'] = str(e)
-    
+        found = TransitionNetwork(symbolizer='ordinal', order=3, output='stats')
+        stats['transition'] = _pick(found.build(residual))
+        del stats['transition']['density']
     return stats
+
+
+def _pick(graph: Any) -> dict[str, Any]:
+    found = graph.stats()
+    return {k: found.get(k) for k in ('n_nodes', 'n_edges', 'avg_degree', 'density')}
 
 
 def features(
@@ -141,7 +106,7 @@ def features(
     """
     Extract features from time series with optional BSTS decomposition.
     
-    If BSTS is enabled, decomposes series and analyzes residual with network methods.
+    If BSTS is enabled, decomposes series and analyzes its innovations.
     If BSTS is disabled, analyzes raw series.
     
     Parameters
@@ -186,29 +151,21 @@ def features(
             residual_network_stats=network_stats
         )
     
-    # Decompose with BSTS
-    try:
-        decomp = decompose(series, bsts)
-    except Exception as e:
-        # If decomposition fails, return raw stats and error
-        return FeaturesResult(
-            raw_stats=raw_stats,
-            structural_stats={'decomposition_error': str(e)},
-            residual_network_stats={}
-        )
+    decomp = decompose(series, bsts)
+    # The smoothed residual is autocorrelated even under the right model, so
+    # structure left in it proves nothing. The innovations are white.
+    left = decomp.innovations[np.isfinite(decomp.innovations)]
     
     # Compute structural statistics
     structural_stats = _compute_structural_stats(decomp)
     
-    # Analyze residual with network methods
     if window is None:
-        # Analyze full residual
-        residual_network_stats = _compute_network_stats(decomp.residual, methods, nvg_limit)
+        residual_network_stats = _compute_network_stats(left, methods, nvg_limit)
     else:
         # Windowed analysis - aggregate across windows
         window_stats = []
-        for i in range(0, len(decomp.residual) - window + 1, window):
-            window_residual = decomp.residual[i:i + window]
+        for i in range(0, len(left) - window + 1, window):
+            window_residual = left[i:i + window]
             if np.std(window_residual) > 0:  # Skip constant windows
                 window_stat = _compute_network_stats(window_residual, methods, nvg_limit)
                 window_stats.append(window_stat)

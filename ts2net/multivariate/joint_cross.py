@@ -104,14 +104,11 @@ def joint_recurrence_network(
         
         rows, cols = R_joint.nonzero()
         for i, j in zip(rows, cols):
-            if not directed or i < j:
-                weight = float(D_avg[i, j])
-                G.add_edge(i, j, weight=weight)
+            G.add_edge(int(i), int(j), weight=float(D_avg[i, j]))
     else:
         rows, cols = R_joint.nonzero()
         for i, j in zip(rows, cols):
-            if not directed or i < j:
-                G.add_edge(i, j)
+            G.add_edge(int(i), int(j))
     
     # Convert to dense adjacency matrix for return
     A = nx.adjacency_matrix(G, nodelist=range(n)).toarray()
@@ -153,7 +150,7 @@ def cross_visibility_graph(
     weight_mode : str, optional
         Explicit weight mode (overrides weighted if provided)
     limit : int, optional
-        Maximum temporal distance for visibility
+        Longest span of an edge, in samples of the joined series
     directed : bool, default False
         If True, create directed graph
     
@@ -205,10 +202,10 @@ def cross_visibility_graph(
     
     edges = []
     for i, j in crossing.tolist():
-        if limit is not None and abs(i - (j - n1)) > limit:
+        if limit is not None and j - i > limit:
             continue
         if is_weighted:
-            edges.append((i, j, _compute_cross_weight(x1, x2, i, j - n1, w_mode)))
+            edges.append((i, j, _compute_cross_weight(joined, i, j, w_mode)))
         else:
             edges.append((i, j))
     
@@ -225,20 +222,18 @@ def cross_visibility_graph(
 
 
 def _compute_cross_weight(
-    x1: NDArray[np.float64],
-    x2: NDArray[np.float64],
-    i: int,
-    j: int,
-    w_mode: str
+    joined: NDArray[np.float64], i: int, j: int, w_mode: str
 ) -> float:
-    """Compute weight for cross visibility edge."""
-    weight_functions = {
-        "absdiff": lambda: abs(x1[i] - x2[j]),
-        "time_gap": lambda: abs(i - j),
-        "slope": lambda: (x2[j] - x1[i]) / (j - i + 1),
-    }
-    func = weight_functions.get(w_mode, weight_functions["absdiff"])
-    return float(func())
+    """Weight of an edge, with time running on from the first series to the second."""
+    if w_mode == "absdiff":
+        return float(abs(joined[i] - joined[j]))
+    if w_mode == "time_gap":
+        return float(j - i)
+    if w_mode == "slope":
+        return float((joined[j] - joined[i]) / (j - i))
+    raise ValueError(
+        f"Unknown weight mode: {w_mode}. Use 'absdiff', 'time_gap' or 'slope'"
+    )
 
 
 def coupling_strength(
@@ -268,6 +263,7 @@ def coupling_strength(
     -------
     metrics : dict
         Dictionary with coupling metrics:
+
         - coupling_strength: for "joint_recurrence", the joint rate over the
           rate independent series would give, so 1 means unrelated and there is
           no upper bound. For "cross_visibility", the edges each series has
@@ -381,7 +377,7 @@ def network_comparison_metrics(
     -------
     metrics : dict
         Dictionary with comparison metrics:
-        - density_similarity: Pairwise density correlations
+        - density_similarity: Smaller density over larger, 1 if equal
         - degree_correlation: Pairwise degree sequence correlations
         - edge_overlap: Pairwise edge overlap (Jaccard similarity)
         - structural_similarity: Overall structural similarity matrix
@@ -418,24 +414,19 @@ def network_comparison_metrics(
         degree_sequences.append(degrees)
         
         # Edge set (only edges that exist in this network)
-        edge_sets.append(set(G.edges()))
+        # An undirected edge may be stored either way round
+        edges = G.edges()
+        edge_sets.append(set(edges if G.is_directed() else map(frozenset, edges)))
     
     # Pairwise comparisons
-    # Always create n_networks x n_networks matrix
-    density_similarity = np.ones((n_networks, n_networks))
-    
-    if n_networks > 1:
-        densities_array = np.array(densities)
-        if np.std(densities_array) > 1e-10:  # Need variation to compute correlation
-            try:
-                corr_result = np.corrcoef(densities_array)
-                # np.corrcoef always returns n x n for n inputs
-                if corr_result.shape == (n_networks, n_networks):
-                    density_similarity = corr_result
-                # If shape is wrong (shouldn't happen), keep identity matrix
-            except (ValueError, np.linalg.LinAlgError):
-                # If correlation fails, use identity (all similar)
-                pass
+    shares = np.array(densities, dtype=float)
+    larger = np.maximum.outer(shares, shares)
+    density_similarity = np.divide(
+        np.minimum.outer(shares, shares),
+        larger,
+        out=np.ones_like(larger),
+        where=larger > 0,
+    )
     
     degree_correlation = np.zeros((n_networks, n_networks))
     edge_overlap = np.zeros((n_networks, n_networks))
@@ -452,12 +443,13 @@ def network_comparison_metrics(
             # Edge overlap (Jaccard similarity)
             intersection = len(edge_sets[i] & edge_sets[j])
             union = len(edge_sets[i] | edge_sets[j])
-            edge_overlap[i, j] = intersection / union if union > 0 else 0.0
+            edge_overlap[i, j] = intersection / union if union > 0 else 1.0
     
     # Overall structural similarity (average of normalized metrics)
     structural_similarity = (
-        (density_similarity + 1) / 2 +  # Normalize correlation to [0, 1]
-        (degree_correlation + 1) / 2 +
+        density_similarity
+        + (degree_correlation + 1) / 2  # Normalize correlation to [0, 1]
+        +
         edge_overlap
     ) / 3.0
     

@@ -154,7 +154,7 @@ def visibility_irreversibility(
     Returns
     -------
     float
-        Mean node-level |in_degree - out_degree| / total_degree in [0, 1].
+        Mean node-level ``abs(in_degree - out_degree) / total_degree`` in [0, 1].
     """
     return directed_visibility_analysis(
         x, weighted=weighted, limit=limit, compare_reversed=False

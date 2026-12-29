@@ -7,9 +7,9 @@ from __future__ import annotations
 import networkx as nx
 import numpy as np
 from numpy.typing import NDArray
-from sklearn.neighbors import NearestNeighbors
 
 from .._validation import validate_positive_int
+from ..multivariate.builders import net_knn, net_knn_approx
 
 _APPROX_THRESHOLD = 500
 
@@ -39,7 +39,8 @@ def approximate_knn_network(
     """
     Build a k-NN graph from a precomputed distance matrix.
 
-    Uses scikit-learn ``NearestNeighbors`` with ``metric='precomputed'``.
+    With all distances known the search is exact, see
+    :func:`ts2net.multivariate.net_knn`.
     For very large panels in raw feature space, prefer
     ``net_knn_approx(X, metric='euclidean')`` (pynndescent).
 
@@ -64,34 +65,7 @@ def approximate_knn_network(
     if k >= n:
         raise ValueError(f"k must be in range [1, {n - 1}], got {k}")
 
-    nn = NearestNeighbors(n_neighbors=k + 1, metric="precomputed")
-    nn.fit(D)
-    distances, indices = nn.kneighbors(D)
-
-    A = np.zeros((n, n), dtype=np.float64)
-    graph = nx.DiGraph() if directed else nx.Graph()
-    graph.add_nodes_from(range(n))
-
-    for i in range(n):
-        for j_idx in range(1, k + 1):
-            j = int(indices[i, j_idx])
-            dist = float(distances[i, j_idx])
-            weight = dist if weighted else 1.0
-            if directed:
-                A[i, j] = weight
-                if weighted:
-                    graph.add_edge(i, j, weight=weight)
-                else:
-                    graph.add_edge(i, j)
-            else:
-                A[i, j] = A[j, i] = max(A[i, j], weight)
-                if i < j:
-                    if weighted:
-                        graph.add_edge(i, j, weight=weight)
-                    else:
-                        graph.add_edge(i, j)
-
-    return graph, A
+    return net_knn(D, k, weighted=weighted, directed=directed)
 
 
 def approximate_knn_panel(
@@ -107,8 +81,6 @@ def approximate_knn_panel(
 
     Requires ``pip install ts2net[approx]``.
     """
-    from ..multivariate.builders import net_knn_approx
-
     k = validate_positive_int("k", k)
     if n_neighbors is None:
         n_neighbors = max(k, 15)

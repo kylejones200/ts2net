@@ -15,7 +15,7 @@ Leonardo N. Ferreira:
 Original R package: https://github.com/lnferreira/ts2net
 
 This Python implementation extends the R API with:
-- Numba acceleration for performance
+- Dynamic time warping in Rust
 - Parallel processing with joblib
 - Additional distance functions
 """
@@ -29,16 +29,6 @@ from scipy.signal import correlate
 from joblib import Parallel, delayed
 
 logger = logging.getLogger(__name__)
-
-try:
-    from numba import njit
-    HAS_NUMBA = True
-except ImportError:
-    HAS_NUMBA = False
-    def njit(*args, **kwargs):
-        def decorator(func):
-            return func
-        return decorator if not args else decorator(args[0])
 
 
 # ============================================================================
@@ -67,70 +57,25 @@ def tsdist_ccf(x: np.ndarray, y: np.ndarray, max_lag: Optional[int] = None) -> f
     ccf /= len(x)
     
     # Restrict to max_lag
-    if max_lag is not None:
+    if max_lag is not None and max_lag < len(x) - 1:
         center = len(ccf) // 2
         ccf = ccf[center - max_lag:center + max_lag + 1]
     
-    return 1.0 - np.max(np.abs(ccf))
+    return max(0.0, 1.0 - float(np.max(np.abs(ccf))))
 
 
 def tsdist_dtw(x: np.ndarray, y: np.ndarray, window: Optional[int] = None, 
                normalize: bool = True) -> float:
-    """Dynamic Time Warping distance"""
-    if HAS_NUMBA:
-        return _dtw_numba(x, y, window, normalize)
-    return _dtw_python(x, y, window, normalize)
+    """
+    Dynamic time warping distance, the same quantity as ``ts_dist(X, "dtw")``.
 
+    The root of the least sum of squared differences along a warping path,
+    divided by ``len(x) + len(y)`` if ``normalize``.
+    """
+    from ..distances.dtw import dtw_distance
 
-@njit(cache=True)
-def _dtw_numba(x: np.ndarray, y: np.ndarray, window: Optional[int], 
-               normalize: bool) -> float:
-    """Numba-accelerated DTW"""
-    n, m = len(x), len(y)
-    
-    # Initialize cost matrix with infinity
-    cost = np.full((n + 1, m + 1), np.inf)
-    cost[0, 0] = 0.0
-    
-    # Fill cost matrix
-    for i in range(1, n + 1):
-        # Apply Sakoe-Chiba band if window specified
-        j_start = max(1, i - window) if window is not None else 1
-        j_end = min(m + 1, i + window + 1) if window is not None else m + 1
-        
-        for j in range(j_start, j_end):
-            dist = abs(x[i - 1] - y[j - 1])
-            cost[i, j] = dist + min(cost[i - 1, j], cost[i, j - 1], cost[i - 1, j - 1])
-    
-    distance = cost[n, m]
-    
-    if normalize:
-        distance /= (n + m)
-    
-    return distance
-
-
-def _dtw_python(x: np.ndarray, y: np.ndarray, window: Optional[int], 
-                normalize: bool) -> float:
-    """Python fallback for DTW"""
-    n, m = len(x), len(y)
-    cost = np.full((n + 1, m + 1), np.inf)
-    cost[0, 0] = 0.0
-    
-    for i in range(1, n + 1):
-        j_start = max(1, i - window) if window is not None else 1
-        j_end = min(m + 1, i + window + 1) if window is not None else m + 1
-        
-        for j in range(j_start, j_end):
-            dist = abs(x[i - 1] - y[j - 1])
-            cost[i, j] = dist + min(cost[i - 1, j], cost[i, j - 1], cost[i - 1, j - 1])
-    
-    distance = cost[n, m]
-    
-    if normalize:
-        distance /= (n + m)
-    
-    return distance
+    distance = dtw_distance(x, y, band=window)
+    return distance / (len(x) + len(y)) if normalize else distance
 
 
 def tsdist_nmi(x: np.ndarray, y: np.ndarray, bins: int = 10) -> float:
@@ -164,29 +109,22 @@ def tsdist_nmi(x: np.ndarray, y: np.ndarray, bins: int = 10) -> float:
 
 def tsdist_es(x: np.ndarray, y: np.ndarray, threshold: Optional[float] = None, 
               tau: int = 1) -> float:
-    """Event Synchronization distance"""
-    # Detect events (peaks above threshold)
-    if threshold is None:
-        threshold = np.median(x)
-    
-    events_x = np.where(x > threshold)[0]
-    events_y = np.where(y > threshold)[0]
-    
+    """
+    Event synchronization distance, 0 if every event has a partner and 1 if none.
+
+    Events are samples above ``threshold``, or above the median of their own
+    series if omitted. An event has a partner if the other series has an event
+    within ``tau`` samples. The distance is one minus the share of all events that
+    have one.
+    """
+    events_x = np.flatnonzero(x > (np.median(x) if threshold is None else threshold))
+    events_y = np.flatnonzero(y > (np.median(y) if threshold is None else threshold))
     if len(events_x) == 0 or len(events_y) == 0:
         return 1.0
-    
-    # Count synchronized events
-    sync_count = 0
-    for ex in events_x:
-        for ey in events_y:
-            if abs(ex - ey) <= tau:
-                sync_count += 1
-                break
-    
-    # Normalize
-    sync = 2 * sync_count / (len(events_x) + len(events_y))
-    
-    return 1.0 - sync
+
+    near = np.abs(events_x[:, None] - events_y[None, :]) <= tau
+    matched = near.any(axis=1).sum() + near.any(axis=0).sum()
+    return float(1.0 - matched / (len(events_x) + len(events_y)))
 
 
 def tsdist_voi(x: np.ndarray, y: np.ndarray, bins: int = 10) -> float:
@@ -317,13 +255,13 @@ def tsdist_vr(x: np.ndarray, y: np.ndarray, tau: float = 1.0,
     t = np.arange(n)
     
     # Convolve with exponential kernel
-    fx = np.zeros(n)
-    for spike in spikes_x:
-        fx += np.exp(-np.abs(t - spike) / tau)
-    
-    fy = np.zeros(n)
-    for spike in spikes_y:
-        fy += np.exp(-np.abs(t - spike) / tau)
+    # Causal, as defined by van Rossum (2001): a spike acts from its time on
+    def trace(spikes):
+        since = t[:, None] - spikes[None, :]
+        decay = np.exp(-np.maximum(since, 0) / tau)
+        return np.where(since >= 0, decay, 0.0).sum(axis=1)
+
+    fx, fy = trace(spikes_x), trace(spikes_y)
     
     # van Rossum distance = integral of squared difference
     vr_dist = np.sqrt(np.sum((fx - fy) ** 2))

@@ -109,7 +109,7 @@ from ts2net.viz import (
 
 ## Performance Tips
 
-1. **Install Numba**: `pip install numba` (100-180x speedup)
+1. **Nothing extra to install**: the compiled core ships in the wheel
 2. **Use appropriate output mode**: `"degrees"` for large series
 3. **Set limits for NVG**: Always use `limit` parameter
 4. **Use kNN for recurrence**: `rule='knn'` instead of exact all-pairs
@@ -128,7 +128,7 @@ pipe = Pipeline([
     ("scale", StandardScaler()),
     ("clf", LogisticRegression(max_iter=1000)),
 ])
-pipe.fit(X_panel, y)  # X_panel shape: (n_series, n_timesteps)
+pipe.fit(X_panel, labels)  # X_panel shape: (n_series, n_timesteps)
 ```
 
 ## Dynamic Analytics (0.8)
@@ -164,6 +164,7 @@ stats = build_windows(x, window=48, step=24, method="hvg", n_jobs=-1, streaming=
 
 ```python
 from ts2net.sklearn import (
+    NetworkFeatureExtractor,
     RollingNetworkFeatureExtractor,
     NetworkFeatureSelector,
     compare_feature_sets,
@@ -182,7 +183,8 @@ sel = NetworkFeatureSelector(k=5, feature_names=list(roll.get_feature_names_out(
 
 # Benchmark network features vs statistical baseline
 stat_X, _ = statistical_baseline_features(X_panel)
-compare_feature_sets(X_panel, y, {"network": net_X, "statistical": stat_X})
+net_X = NetworkFeatureExtractor(method="hvg", output="stats").fit_transform(X_panel)
+compare_feature_sets(X_panel, labels, {"network": net_X, "statistical": stat_X})
 ```
 
 `pip install ts2net[tsfresh]` adds the tsfresh baseline.
@@ -193,13 +195,13 @@ compare_feature_sets(X_panel, y, {"network": net_X, "statistical": stat_X})
 # Compare methods
 from ts2net import build_network
 for method in ['hvg', 'nvg', 'recurrence', 'transition']:
-    g = build_network(x, method, **kwargs)
+    g = build_network(x, method)
     print(f"{method}: {g.n_edges} edges")
 
 # Windowed analysis
-from ts2net.api_windows import build_windows
-windows = build_windows(x, window_size=100, step=50)
-graphs = [HVG().build(w) for w in windows]
+from ts2net import build_windows
+stats = build_windows(x, window=100, step=50, method="hvg")
+stats["avg_degree"]      # one value per window
 
 # BSTS decomposition
 from ts2net.bsts import features, BSTSSpec

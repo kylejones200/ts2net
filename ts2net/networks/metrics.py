@@ -171,7 +171,7 @@ def compute_path_lengths(
     # Diameter and radius
     try:
         if method in ("diameter", "eccentricity"):
-            eccentricity = nx.eccentricity(G_und)
+            eccentricity = nx.eccentricity(G_und, weight=weight)
             ecc_values = list(eccentricity.values())
             results["diameter"] = float(max(ecc_values))
             results["radius"] = float(min(ecc_values))
@@ -179,8 +179,8 @@ def compute_path_lengths(
                 results["eccentricity_std"] = float(np.std(ecc_values))
         else:
             # Compute diameter only if needed
-            results["diameter"] = float(nx.diameter(G_und))
-            results["radius"] = float(nx.radius(G_und))
+            results["diameter"] = float(nx.diameter(G_und, weight=weight))
+            results["radius"] = float(nx.radius(G_und, weight=weight))
     except (nx.NetworkXError, nx.NetworkXNoPath):
         results["diameter"] = np.nan
         results["radius"] = np.nan

@@ -31,6 +31,7 @@ from ._validation import (
 from .core.graph import ArrayGraph, Graph
 from .core.recurrence_edges import phase_points, recurrence_edges
 from .core.transition import TransitionNetwork as _TN_Old
+from .core.transition import label_patterns
 from .core.visibility.edges import sample_times, visibility_edges
 from .core.visibility.nvg import edge_budget, resolve_horizon, warn_truncated
 from .core.visibility.weights import edge_weights
@@ -63,6 +64,7 @@ def _as_output(full: Graph, output: str) -> Graph:
         _out_degrees=full.out_degree_sequence() if directed else None,
     )
     graph._n_edges_cached = full.n_edges
+    graph._weight_summary_cached = full.weight_summary()
     return graph
 
 
@@ -972,7 +974,7 @@ class TransitionNetwork(SklearnBuildMixin):
     """
     Transition Network (Ordinal Partition Network).
 
-    The time series is symbolised — each subsequence of length ``order+1``
+    The time series is symbolised — each subsequence of length ``order``
     is mapped to its rank-order pattern (an ordinal pattern).  A directed
     graph is then built where nodes are distinct patterns and a weighted
     edge (i → j) records how often pattern i is immediately followed by
@@ -984,16 +986,19 @@ class TransitionNetwork(SklearnBuildMixin):
 
     Parameters
     ----------
-    symbolizer : {"ordinal", "equal_width", "equal_freq", "kmeans"}
+    symbolizer : {"ordinal", "equal_width", "equal_freq"}
         How to discretise the series into symbolic states.
         ``"ordinal"`` (default) uses rank-order patterns — invariant to
         monotone transformations and well-studied analytically.
     order : int, default 3
-        Pattern length = ``order + 1``.  ``order=3`` gives 3! = 6 possible
-        patterns.  Larger values capture longer-range dependencies at the
+        Pattern length.  ``order=3`` gives 3! = 6 possible patterns.  With the
+        binned symbolizers, the number of bins in a row that make up a node.  Larger values capture longer-range dependencies at the
         cost of sparsity (and needing longer series).
     delay : int, default 1
         Sampling delay for pattern extraction.
+    memory : int, optional
+        Symbols in a row that make up a node, 1 for ordinal patterns and
+        ``order`` for bins if omitted.
     output : {"edges", "degrees", "stats"}, default "edges"
         Controls what is stored after build().
 
@@ -1016,7 +1021,8 @@ class TransitionNetwork(SklearnBuildMixin):
 
     def __init__(self, symbolizer: str = 'ordinal', order: int = 3, delay: int = 1,
                  tie_rule: str = 'stable', bins: int = 5, normalize: bool = True,
-                 sparse: bool = False, only_degrees: bool = False, output: str = "edges"):
+                 sparse: bool = False, only_degrees: bool = False, output: str = "edges",
+                 memory: int | None = None):
         """
         Parameters
         ----------
@@ -1038,7 +1044,10 @@ class TransitionNetwork(SklearnBuildMixin):
             DEPRECATED: Use output="degrees" instead
         output : str, default "edges"
             Output mode: "edges", "degrees", or "stats"
+        memory : int, optional
+            Symbols per node
         """
+        self.memory = memory
         self.symbolizer = symbolizer
         self.order = order
         self.delay = delay
@@ -1053,9 +1062,10 @@ class TransitionNetwork(SklearnBuildMixin):
         # Map parameters to old implementation (doesn't accept normalize or sparse)
         self._impl = _TN_Old(
             symbolizer=symbolizer, order=order, delay=delay,
-            tie_rule=tie_rule, bins=bins
+            tie_rule=tie_rule, bins=bins, memory=memory
         )
         self._graph = None
+        self._states = None
 
     def build(self, x: NDArray[np.float64]) -> "TransitionNetwork":
         """
@@ -1073,17 +1083,31 @@ class TransitionNetwork(SklearnBuildMixin):
         # Validate and clean input (handles dtype contamination)
         x = validate_series(x, "TransitionNetwork")
 
-        G_nx, A = self._impl.fit_transform(x)
-
-        full = Graph(
-            edges=list(G_nx.edges()),
-            n_nodes=G_nx.number_of_nodes(),
-            directed=True,
-            weighted=False,
+        states, edges, counts = self._impl.fit(x).count()
+        self._states = states
+        full = ArrayGraph(
+            edges, len(states), directed=True, weights=counts.astype(np.float64)
         )
         self._graph = _as_output(full, self.output)
         self._fitted = True
         return self
+
+    @property
+    def states(self) -> list[tuple]:
+        """
+        What each node stands for, in node order.
+
+        An ordinal node is a pattern, the positions of its samples from lowest to
+        highest, so ``(0, 1, 2)`` is a rise. A binned node is its bins in order.
+        With ``memory`` above 1 an ordinal node is a tuple of patterns.
+        """
+        self._ensure_built()
+        rows = [tuple(row) for row in self._states.tolist()]
+        if self.symbolizer != "ordinal":
+            return rows
+        _, patterns = label_patterns(self._impl.X_, self.order, self.delay)
+        named = [tuple(patterns[k] for k in row) for row in rows]
+        return named if self.memory not in (None, 1) else [row[0] for row in named]
 
     @property
     def edges(self):
@@ -1094,7 +1118,7 @@ class TransitionNetwork(SklearnBuildMixin):
 
     @property
     def n_nodes(self) -> int:
-        """Number of nodes (equals length of input series)."""
+        """Number of distinct states."""
         self._ensure_built()
         return self._graph.n_nodes
 
@@ -1131,7 +1155,7 @@ class TransitionNetwork(SklearnBuildMixin):
         Returns
         -------
         A : csr_matrix | coo_matrix | ndarray
-            Symmetric adjacency matrix of shape (n_nodes, n_nodes).
+            Step counts from row to column, shape (n_nodes, n_nodes).
         """
         self._ensure_built()
         return self._graph.adjacency_matrix(format=format)
