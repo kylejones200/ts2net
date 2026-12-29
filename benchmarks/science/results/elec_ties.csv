@@ -1,0 +1,6 @@
+group,series,observed,expected_if_shuffled,expected_if_distinct,lost_to_length,lost_to_repeats,lost_to_order
+all,350053,3.374,3.59,3.815,0.185,0.224,0.216
+no repeats,93744,3.674,3.788,3.788,0.212,-0.0,0.113
+up to 10% repeats,114105,3.68,3.821,3.825,0.175,0.004,0.141
+10-50% repeats,68356,3.395,3.7,3.823,0.177,0.123,0.305
+over 50% repeats,73848,2.501,2.882,3.825,0.175,0.943,0.38

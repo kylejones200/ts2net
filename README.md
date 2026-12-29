@@ -311,6 +311,24 @@ recurrence: 3159 edges
 transition: 18 edges
 ```
 
+## Significance
+
+Ask whether a graph statistic says more than autocorrelation and the values alone would:
+
+```python
+from ts2net.stats import coupling_test, hvg_expected_edges, visibility_test
+
+test = visibility_test(x)          # against a linear process with x's spectrum and values
+print(test.to_pandas())            # observed, null mean, p-value, adjusted p-value
+
+coupling_test(x, y).p_value        # against time-shifted copies
+2 * hvg_expected_edges(x) / len(x) # mean HVG degree of x in random order, ties included
+```
+
+Measured error rates, and a comparison with simple statistics on engine and
+bearing data that the graph features do not win, are in
+[docs/methods/inference.rst](docs/methods/inference.rst).
+
 ## Multivariate
 
 Multiple time series → network where nodes = time series:

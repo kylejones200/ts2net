@@ -7,6 +7,7 @@ Citations and assumptions for ts2net graph builders and validation fixtures.
    :maxdepth: 1
 
    methods/visibility
+   methods/inference
    methods/recurrence
    methods/transfer_entropy
    methods/causal_discovery

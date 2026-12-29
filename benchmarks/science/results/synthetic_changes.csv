@@ -1,0 +1,163 @@
+change,feature,auc
+10% more variance,std,0.773
+10% more variance,peak,0.614
+10% more variance,skewness,0.514
+10% more variance,kurtosis,0.535
+10% more variance,crest,0.511
+10% more variance,lag1,0.514
+10% more variance,lag2,0.516
+10% more variance,permutation_entropy,0.545
+10% more variance,asymmetry,0.511
+10% more variance,hvg_n_edges,0.534
+10% more variance,hvg_avg_degree,0.534
+10% more variance,hvg_std_degree,0.533
+10% more variance,hvg_min_degree,0.507
+10% more variance,hvg_max_degree,0.502
+10% more variance,hvg_density,0.534
+10% more variance,hvg_degree_entropy,0.514
+10% more variance,hvg_irreversibility,0.508
+10% more variance,hvg_avg_clustering,0.517
+10% more variance,nvg_n_edges,0.521
+10% more variance,nvg_avg_degree,0.521
+10% more variance,nvg_std_degree,0.509
+10% more variance,nvg_min_degree,0.502
+10% more variance,nvg_max_degree,0.509
+10% more variance,nvg_density,0.521
+10% more variance,nvg_degree_entropy,0.53
+10% more variance,nvg_irreversibility,0.503
+10% more variance,nvg_avg_clustering,0.508
+"heavier tails, same order",std,1.0
+"heavier tails, same order",peak,0.691
+"heavier tails, same order",skewness,0.522
+"heavier tails, same order",kurtosis,0.999
+"heavier tails, same order",crest,0.98
+"heavier tails, same order",lag1,0.571
+"heavier tails, same order",lag2,0.561
+"heavier tails, same order",permutation_entropy,0.503
+"heavier tails, same order",asymmetry,0.509
+"heavier tails, same order",hvg_n_edges,0.501
+"heavier tails, same order",hvg_avg_degree,0.501
+"heavier tails, same order",hvg_std_degree,0.518
+"heavier tails, same order",hvg_min_degree,0.521
+"heavier tails, same order",hvg_max_degree,0.513
+"heavier tails, same order",hvg_density,0.501
+"heavier tails, same order",hvg_degree_entropy,0.506
+"heavier tails, same order",hvg_irreversibility,0.528
+"heavier tails, same order",hvg_avg_clustering,0.525
+"heavier tails, same order",nvg_n_edges,0.793
+"heavier tails, same order",nvg_avg_degree,0.793
+"heavier tails, same order",nvg_std_degree,0.909
+"heavier tails, same order",nvg_min_degree,0.51
+"heavier tails, same order",nvg_max_degree,0.861
+"heavier tails, same order",nvg_density,0.793
+"heavier tails, same order",nvg_degree_entropy,0.743
+"heavier tails, same order",nvg_irreversibility,0.658
+"heavier tails, same order",nvg_avg_clustering,0.617
+AR(1) 0.6 to 0.7,std,0.95
+AR(1) 0.6 to 0.7,peak,0.739
+AR(1) 0.6 to 0.7,skewness,0.536
+AR(1) 0.6 to 0.7,kurtosis,0.525
+AR(1) 0.6 to 0.7,crest,0.535
+AR(1) 0.6 to 0.7,lag1,0.982
+AR(1) 0.6 to 0.7,lag2,0.964
+AR(1) 0.6 to 0.7,permutation_entropy,0.758
+AR(1) 0.6 to 0.7,asymmetry,0.506
+AR(1) 0.6 to 0.7,hvg_n_edges,0.591
+AR(1) 0.6 to 0.7,hvg_avg_degree,0.591
+AR(1) 0.6 to 0.7,hvg_std_degree,0.755
+AR(1) 0.6 to 0.7,hvg_min_degree,0.519
+AR(1) 0.6 to 0.7,hvg_max_degree,0.549
+AR(1) 0.6 to 0.7,hvg_density,0.591
+AR(1) 0.6 to 0.7,hvg_degree_entropy,0.667
+AR(1) 0.6 to 0.7,hvg_irreversibility,0.502
+AR(1) 0.6 to 0.7,hvg_avg_clustering,0.771
+AR(1) 0.6 to 0.7,nvg_n_edges,0.883
+AR(1) 0.6 to 0.7,nvg_avg_degree,0.883
+AR(1) 0.6 to 0.7,nvg_std_degree,0.734
+AR(1) 0.6 to 0.7,nvg_min_degree,0.514
+AR(1) 0.6 to 0.7,nvg_max_degree,0.543
+AR(1) 0.6 to 0.7,nvg_density,0.883
+AR(1) 0.6 to 0.7,nvg_degree_entropy,0.871
+AR(1) 0.6 to 0.7,nvg_irreversibility,0.574
+AR(1) 0.6 to 0.7,nvg_avg_clustering,0.614
+"noise to chaos, same values",std,0.513
+"noise to chaos, same values",peak,0.502
+"noise to chaos, same values",skewness,0.509
+"noise to chaos, same values",kurtosis,0.518
+"noise to chaos, same values",crest,0.508
+"noise to chaos, same values",lag1,0.533
+"noise to chaos, same values",lag2,0.514
+"noise to chaos, same values",permutation_entropy,1.0
+"noise to chaos, same values",asymmetry,1.0
+"noise to chaos, same values",hvg_n_edges,0.541
+"noise to chaos, same values",hvg_avg_degree,0.541
+"noise to chaos, same values",hvg_std_degree,1.0
+"noise to chaos, same values",hvg_min_degree,0.569
+"noise to chaos, same values",hvg_max_degree,0.956
+"noise to chaos, same values",hvg_density,0.541
+"noise to chaos, same values",hvg_degree_entropy,1.0
+"noise to chaos, same values",hvg_irreversibility,1.0
+"noise to chaos, same values",hvg_avg_clustering,1.0
+"noise to chaos, same values",nvg_n_edges,0.916
+"noise to chaos, same values",nvg_avg_degree,0.916
+"noise to chaos, same values",nvg_std_degree,0.975
+"noise to chaos, same values",nvg_min_degree,0.585
+"noise to chaos, same values",nvg_max_degree,0.833
+"noise to chaos, same values",nvg_density,0.916
+"noise to chaos, same values",nvg_degree_entropy,0.883
+"noise to chaos, same values",nvg_irreversibility,0.932
+"noise to chaos, same values",nvg_avg_clustering,1.0
+time reversed,std,0.534
+time reversed,peak,0.519
+time reversed,skewness,0.508
+time reversed,kurtosis,0.501
+time reversed,crest,0.509
+time reversed,lag1,0.536
+time reversed,lag2,0.542
+time reversed,permutation_entropy,0.51
+time reversed,asymmetry,1.0
+time reversed,hvg_n_edges,0.523
+time reversed,hvg_avg_degree,0.523
+time reversed,hvg_std_degree,0.543
+time reversed,hvg_min_degree,0.509
+time reversed,hvg_max_degree,0.548
+time reversed,hvg_density,0.523
+time reversed,hvg_degree_entropy,0.533
+time reversed,hvg_irreversibility,0.501
+time reversed,hvg_avg_clustering,0.51
+time reversed,nvg_n_edges,0.545
+time reversed,nvg_avg_degree,0.545
+time reversed,nvg_std_degree,0.533
+time reversed,nvg_min_degree,0.515
+time reversed,nvg_max_degree,0.504
+time reversed,nvg_density,0.545
+time reversed,nvg_degree_entropy,0.525
+time reversed,nvg_irreversibility,0.505
+time reversed,nvg_avg_clustering,0.532
+10% of samples are spikes,std,1.0
+10% of samples are spikes,peak,0.992
+10% of samples are spikes,skewness,0.512
+10% of samples are spikes,kurtosis,0.987
+10% of samples are spikes,crest,0.85
+10% of samples are spikes,lag1,1.0
+10% of samples are spikes,lag2,0.967
+10% of samples are spikes,permutation_entropy,0.88
+10% of samples are spikes,asymmetry,0.518
+10% of samples are spikes,hvg_n_edges,0.586
+10% of samples are spikes,hvg_avg_degree,0.586
+10% of samples are spikes,hvg_std_degree,0.97
+10% of samples are spikes,hvg_min_degree,0.501
+10% of samples are spikes,hvg_max_degree,0.779
+10% of samples are spikes,hvg_density,0.586
+10% of samples are spikes,hvg_degree_entropy,0.705
+10% of samples are spikes,hvg_irreversibility,0.535
+10% of samples are spikes,hvg_avg_clustering,0.921
+10% of samples are spikes,nvg_n_edges,0.73
+10% of samples are spikes,nvg_avg_degree,0.73
+10% of samples are spikes,nvg_std_degree,0.663
+10% of samples are spikes,nvg_min_degree,0.515
+10% of samples are spikes,nvg_max_degree,0.621
+10% of samples are spikes,nvg_density,0.73
+10% of samples are spikes,nvg_degree_entropy,0.751
+10% of samples are spikes,nvg_irreversibility,0.572
+10% of samples are spikes,nvg_avg_clustering,0.858

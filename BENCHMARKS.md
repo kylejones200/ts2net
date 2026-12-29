@@ -39,6 +39,16 @@ The last four come from
 [kylejones200/datasets](https://github.com/kylejones200/datasets). NVG was not
 run through the earlier builder for the EIA file.
 
+## Do Graph Features Beat Simple Statistics?
+
+Not on the failure data tried so far. On C-MAPSS turbofan engines, sensor means,
+slopes and standard deviations separate windows 50 to 75 cycles before failure
+from healthy ones with AUC 0.990, graph features alone reach 0.647, and adding
+them does not help. On CWRU bearings NVG features detect damage under unknown
+sensor gain, and so do two autocorrelations and permutation entropy. Tables,
+error rates of the significance tests and limits are in
+`docs/methods/inference.rst`, scripts in `benchmarks/science`.
+
 ## Visibility Solver Timings
 
 Building the graph and reading its edges as arrays, median of repeated runs on
@@ -127,7 +137,8 @@ Dataset:
 
 Results:
 - Runtime: 16 minutes on two cores, no failures
-- Mean HVG degree 3.374, below 4 because much of the data is rounded or repeated
+- Mean HVG degree 3.374. Of the shortfall from 4, 0.185 comes from short series,
+  0.224 from repeated values and 0.216 from order (`benchmarks/science/elec_ties.py`)
 - Mean NVG degree 7.532
 
 See `experiments/elec-full-dataset/README.md`.

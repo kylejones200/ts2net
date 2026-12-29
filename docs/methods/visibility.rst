@@ -13,7 +13,8 @@ Assumptions
 - Visibility is strict. A sample that reaches the line of sight blocks it, so
   repeated values block in an HVG and collinear ones in an NVG.
 - Mean HVG degree ≈ 4 for i.i.d. random series without ties (literature fixture:
-  ``hvg_mean_degree_gaussian``). Quantized data falls below 4.
+  ``hvg_mean_degree_gaussian``). Repeats lower it by an amount that
+  :func:`ts2net.stats.hvg_expected_edges` gives exactly. See :doc:`inference`.
 - Strictly monotone series form a consecutive chain (``hvg_monotone_edges``).
 
 Directed irreversibility

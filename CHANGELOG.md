@@ -55,6 +55,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rejected.
 
 ### Fixed
+- **P-values in `ts2net.stats.null_models` are ranks.** They came from a normal
+  approximation, which could report values far smaller than the number of
+  surrogates supports. A metric that is constant over the surrogates no longer
+  gets a huge z-score. Phase surrogates of data with repeated values now warn,
+  because linear noise rounded to integers was rejected every time.
+- Rust phase surrogates of odd length kept the original phase of the highest
+  frequency. Seeded output changes for odd lengths.
+- Two literature fixtures cited the wrong paper.
 - `create_graph_builder("transition", ...)` always raised `TypeError`.
 - `n_edges` was 0 for every builder with `output="degrees"`.
 - `rule="radius"` was documented and always raised. It means `"epsilon"`.
@@ -96,6 +104,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   graph (Mehraban et al. 2013). The older `cross_visibility_graph()` places one
   series after the other and looks across the seam, which does not measure
   coupling. It keeps its behaviour and now says so.
+- **`ts2net.stats.visibility_test()`** tests graph features against a linear null
+  that respects rounding and skew, with adjustment for several features.
+- **`ts2net.stats.coupling_test()`** tests alignment of two series against time
+  shifts.
+- **`ts2net.stats.hvg_expected_edges()`**, the exact expectation for randomly
+  ordered values with repeats, and `degree_exponent()`.
+- `benchmarks/science` measures the size and power of those tests and compares
+  graph features with simple statistics on engine and bearing data. The graph
+  features do not win. See `docs/methods/inference.rst`.
 - `benchmarks/bench_visibility.py` times two checkouts against each other.
 
 ### Removed
