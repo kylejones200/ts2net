@@ -9,6 +9,7 @@ and weighted networks.
 from typing import Optional, Sequence, Callable, Tuple
 import numpy as np
 import networkx as nx
+from scipy.spatial.distance import pdist, squareform
 
 # Optional dependencies
 try:
@@ -67,6 +68,8 @@ def net_knn(
         NetworkX graph representing the k-NN network
     """
     n = D.shape[0]
+    if not 1 <= k < n:
+        raise ValueError(f"k must be in range [1, {n - 1}], got {k}")
     G = nx.Graph()
 
     # Add nodes
@@ -76,10 +79,9 @@ def net_knn(
 
     # For each node, find k nearest neighbors
     for i in range(n):
-        # Get indices of k+1 smallest distances (including self)
-        indices = np.argpartition(D[i], k + 1)[: k + 1]
-        # Remove self from neighbors
-        indices = [idx for idx in indices if idx != i][:k]
+        apart = np.array(D[i], dtype=float)
+        apart[i] = np.inf
+        indices = np.argpartition(apart, k - 1)[:k]
 
         # Add edges
         for j in indices:
@@ -167,7 +169,9 @@ def net_knn_approx(
 
     # Add edges from nearest neighbors
     for i in range(n):
-        for j, d in zip(indices[i][1:], distances[i][1:]):  # Skip self
+        # Among identical points the first hit need not be the point itself.
+        found = [(j, d) for j, d in zip(indices[i], distances[i]) if j != i][:k]
+        for j, d in found:
             G.add_edge(names[i], names[j], weight=d)
 
     # Symmetrize the graph if needed
@@ -189,7 +193,7 @@ def net_enn_approx(
     names: Optional[Sequence[str]] = None,
 ) -> Tuple[nx.Graph, float]:
     """
-    Construct an approximate ε-NN graph with target density.
+    Construct an ε-NN graph with target density, from all pairwise distances.
 
     Args:
         X: Input data array of shape (n_samples, n_features)
@@ -200,40 +204,10 @@ def net_enn_approx(
     Returns:
         Tuple of (ε-NN graph, actual density)
     """
-    n = X.shape[0]
-    max_possible_edges = n * (n - 1) / 2
-    target_edges = int(target_density * max_possible_edges)
-
-    # Use binary search to find the right epsilon
-    low = 0.0
-    high = np.max(pdist(X, metric=metric))
-
-    best_eps = high
-    best_density = 1.0
-
-    # Binary search for the right epsilon
-    for _ in range(20):  # Limit iterations
-        mid = (low + high) / 2
-
-        # Count edges with current epsilon
-        G = net_enn(squareform(pdist(X, metric=metric)), mid)
-        density = G.number_of_edges() / max_possible_edges
-
-        # Update search range
-        if density < target_density:
-            low = mid
-        else:
-            high = mid
-            if density < best_density:
-                best_density = density
-                best_eps = mid
-
-        # Early stopping if we're close enough
-        if abs(density - target_density) < 0.01:
-            break
-
-    # Build final graph with best epsilon
-    final_eps = best_eps
-    G = net_enn(squareform(pdist(X, metric=metric)), final_eps, names=names)
-
-    return G, G.number_of_edges() / max_possible_edges
+    if not 0 < target_density <= 1:
+        raise ValueError(f"target_density must lie in (0, 1], got {target_density}")
+    apart = pdist(X, metric=metric)
+    rank = max(1, round(target_density * len(apart))) - 1
+    eps = np.partition(apart, rank)[rank]
+    G = net_enn(squareform(apart), eps, names=names)
+    return G, G.number_of_edges() / len(apart)

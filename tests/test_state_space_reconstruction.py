@@ -112,8 +112,8 @@ class TestEmbeddingDimensionSelectionIsScientificallyCorrect:
         """E2 stays near 1 for stochastic data and departs from it otherwise."""
         _, e2_noise = ts2net_rs.cao_e1_e2(white_noise(), 6, 1)
         _, e2_lorenz = ts2net_rs.cao_e1_e2(lorenz_x(), 6, 10)
-        assert abs(np.mean(e2_noise) - 1.0) < 0.25, np.mean(e2_noise)
-        assert abs(np.mean(e2_lorenz) - 1.0) > 0.5, np.mean(e2_lorenz)
+        assert np.abs(e2_noise - 1.0).max() < 0.1, e2_noise
+        assert np.abs(e2_lorenz - 1.0).max() > 0.5, e2_lorenz
 
 
 class TestNeighbourQueryDimensionCeiling:

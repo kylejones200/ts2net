@@ -159,8 +159,9 @@ def from_polars(
             df = df.sort([group_col, time_col])
         
         # Group by group_col and extract values
-        groups = df.group_by(group_col, maintain_order=True)
-        for group_name, group_df in groups:
+        groups = df.group_by([group_col], maintain_order=True)
+        # Polars names a group by the tuple of its keys
+        for (group_name,), group_df in groups:
             values = group_df[value_col].to_numpy().astype(np.float64)
             # Drop nulls
             mask = ~np.isnan(values)

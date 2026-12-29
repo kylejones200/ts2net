@@ -1,26 +1,26 @@
 """
-stats.py - Statistical functions for time series and network analysis.
+Statistics for time series and networks.
 
-This module provides a comprehensive set of statistical functions for analyzing
-time series data and networks, including correlation analysis, surrogate data
-generation, recurrence analysis, and network motif analysis.
+Correlation tests that allow for autocorrelation, surrogate series, embedding
+criteria, recurrence quantification and motif scores.
 """
 
 from __future__ import annotations
-from typing import Tuple, List, Optional, Union, Dict, Any
-from ..core.stats_summary import CorrSigResult, CCFResult
-import numpy as np
+
 import math
+from typing import Tuple
+
 import networkx as nx
-from math import sqrt
+import numpy as np
 import scipy.stats as st
+
+from ..core.stats_summary import CCFResult, CorrSigResult
 
 # Try to import Rust functions, fall back to Python if not available
 try:
     from ..core.core_rust import (
         fnn as _fnn_rs,
         cao as _cao_rs,
-        surrogate_phase as _surr_phase_rs,
         iaaft as _iaaft_rs,
         iaaft_legacy as _iaaft_legacy_rs,
         corr_perm as _corr_perm_rs,
@@ -29,188 +29,193 @@ except ImportError:
     # Rust functions not available, will use Python fallbacks
     _fnn_rs = None
     _cao_rs = None
-    _surr_phase_rs = None
     _iaaft_rs = None
     _iaaft_legacy_rs = None
     _corr_perm_rs = None
 
 
-def corr_t_pvalue(r: float, n: int) -> float:
-    r = _clip_r(r)
-    df = n - 2
-    if df <= 0:
+def _pair(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    x, y = np.asarray(x, float).ravel(), np.asarray(y, float).ravel()
+    if len(x) != len(y):
+        raise ValueError(f"series must have the same length, got {len(x)}, {len(y)}")
+    if not (np.isfinite(x).all() and np.isfinite(y).all()):
+        raise ValueError("series must be finite")
+    return x, y
+
+
+def _corr(x: np.ndarray, y: np.ndarray) -> float:
+    """Pearson correlation, 0 if either series is constant."""
+    x, y = x - x.mean(), y - y.mean()
+    size = math.sqrt(float(x @ x) * float(y @ y))
+    return float(np.clip(x @ y / size, -1, 1)) if size > 0 else 0.0
+
+
+def _autocorrelation(x: np.ndarray, max_lag: int) -> np.ndarray:
+    """Autocorrelation at lags 1 to ``max_lag``."""
+    n = len(x)
+    x = x - x.mean()
+    power = np.abs(np.fft.rfft(x, 2 * n)) ** 2
+    acov = np.fft.irfft(power)[: max_lag + 1] / (n - np.arange(max_lag + 1))
+    return acov[1:] / acov[0] if acov[0] > 0 else np.zeros(max_lag)
+
+
+def effective_sample_size(x: np.ndarray, y: np.ndarray) -> float:
+    """
+    Number of independent pairs that carry as much about a correlation.
+
+    Two series that each wander slowly correlate by chance far more than
+    independent samples do. Bartlett's variance for that chance correlation, in the
+    form of Pyper & Peterman (1998), gives
+    ``1 / n_eff = 1/n + 2/n * sum((1 - j/n) * rx(j) * ry(j))`` over lags up to
+    ``n / 5``. The result lies between 3 and ``n``.
+    """
+    x, y = _pair(x, y)
+    n = len(x)
+    lags = np.arange(1, n // 5 + 1)
+    product = _autocorrelation(x, len(lags)) * _autocorrelation(y, len(lags))
+    inflation = 1 + 2 * float(np.sum((1 - lags / n) * product))
+    return float(np.clip(n / inflation, 3, n)) if inflation > 0 else float(n)
+
+
+def corr_t_pvalue(r: float, n: float) -> float:
+    """Two-sided p-value of a correlation from ``n`` independent pairs."""
+    if n <= 2:
         return 1.0
-    t = abs(r) * sqrt(df / max(1e-12, 1.0 - r * r))
-    return float(2.0 * (1.0 - st.t.cdf(t, df)))
+    if abs(r) >= 1:
+        return 0.0
+    return float(2 * st.t.sf(abs(r) * math.sqrt((n - 2) / (1 - r * r)), n - 2))
 
 
 def corr_perm_pvalue(
     x: np.ndarray, y: np.ndarray, n_perm: int = 1000, rng=None
 ) -> float:
-    """Correlation permutation test p-value. Uses Rust implementation if available."""
+    """
+    Two-sided permutation p-value of a correlation.
+
+    Shuffling assumes independent samples. For autocorrelated series the p-value is
+    far too small, use :func:`corr_sig`.
+    """
+    x, y = _pair(x, y)
     if _corr_perm_rs is not None:
-        seed = int(rng) if rng is not None else 3363
-        return _corr_perm_rs(x, y, n_perm, seed)
-    # Python fallback
-    rng = np.random.default_rng(None if rng is None else rng)
-    x = _nz(x)
-    y = _nz(y)
-    r_obs = float(np.corrcoef(x, y)[0, 1])
-    cnt = 0
-    for _ in range(n_perm):
-        yp = rng.permutation(y)
-        r = float(np.corrcoef(x, yp)[0, 1])
-        if abs(r) >= abs(r_obs):
-            cnt += 1
-    return float((cnt + 1) / (n_perm + 1))
+        return _corr_perm_rs(x, y, n_perm, 3363 if rng is None else int(rng))
+    rng = np.random.default_rng(rng)
+    seen = abs(_corr(x, y))
+    hits = sum(abs(_corr(x, rng.permutation(y))) >= seen for _ in range(n_perm))
+    return (hits + 1) / (n_perm + 1)
+
+
+def fisher_z_ci(r: float, n: float, alpha: float = 0.05) -> tuple[float, float]:
+    """Fisher interval for a correlation from ``n`` independent pairs."""
+    if not 0 < alpha < 1:
+        raise ValueError(f"alpha must lie in (0, 1), got {alpha}")
+    if n <= 3:
+        raise ValueError(f"n must be above 3, got {n}")
+    if abs(r) >= 1:
+        return float(r), float(r)
+    half = st.norm.isf(alpha / 2) / math.sqrt(n - 3)
+    z = math.atanh(r)
+    return math.tanh(z - half), math.tanh(z + half)
+
+
+def corr_sig(
+    x: np.ndarray, y: np.ndarray, alpha: float = 0.05, *, autocorrelated: bool = True
+) -> CorrSigResult:
+    """
+    Correlation of two series with its interval.
+
+    The interval uses :func:`effective_sample_size`, reported as ``n``. Pass
+    ``autocorrelated=False`` for samples known to be independent.
+    """
+    x, y = _pair(x, y)
+    n = effective_sample_size(x, y) if autocorrelated else len(x)
+    r = _corr(x, y)
+    low, high = fisher_z_ci(r, n, alpha) if n > 3 else (-1.0, 1.0)
+    return CorrSigResult(r=r, n=n, ci=(low, high), alpha=alpha, sig=low > 0 or high < 0)
+
+
+def _lagged(x: np.ndarray, y: np.ndarray, lag: int) -> tuple[np.ndarray, np.ndarray]:
+    n = len(x)
+    return (x[lag:], y[: n - lag]) if lag >= 0 else (x[: n + lag], y[-lag:])
+
+
+def _strongest(x: np.ndarray, y: np.ndarray, max_lag: int) -> tuple[float, int]:
+    if not 0 <= max_lag <= len(x) - 4:
+        raise ValueError(f"max_lag must lie in [0, {len(x) - 4}], got {max_lag}")
+    # Lag 0 first and then outwards, so a tie goes to the shorter lag.
+    lags = sorted(range(-max_lag, max_lag + 1), key=abs)
+    found = [(_corr(*_lagged(x, y, lag)), lag) for lag in lags]
+    return max(found, key=lambda hit: abs(hit[0]))
+
+
+def ccf_sig(
+    x: np.ndarray, y: np.ndarray, max_lag: int = 20, alpha: float = 0.05
+) -> CCFResult:
+    """
+    Strongest correlation over lags, positive or negative, with its interval.
+
+    A positive lag means that ``x`` follows ``y``. The interval allows for
+    autocorrelation and for having searched ``2 * max_lag + 1`` lags, by Sidak's
+    correction. ``alpha`` is the chance that any lag looks significant when none is.
+    """
+    x, y = _pair(x, y)
+    r, lag = _strongest(x, y, max_lag)
+    n_eff = effective_sample_size(*_lagged(x, y, lag))
+    each = -math.expm1(math.log1p(-alpha) / (2 * max_lag + 1))
+    low, high = fisher_z_ci(r, n_eff, each) if n_eff > 3 else (-1.0, 1.0)
+    return CCFResult(
+        r=r, lag=lag, n_eff=n_eff, ci=(low, high), alpha=alpha, sig=low > 0 or high < 0
+    )
 
 
 def ccf_perm_pvalue(
     x: np.ndarray, y: np.ndarray, max_lag: int = 20, n_perm: int = 1000, rng=None
 ) -> float:
-    rng = np.random.default_rng(None if rng is None else rng)
-    x = _nz(x)
-    y = _nz(y)
+    """
+    P-value of the strongest correlation over lags, from circular shifts of ``y``.
 
-    def best_r(a, b):
-        n = len(a)
-        br = -1.0
-        for lag in range(-max_lag, max_lag + 1):
-            if lag >= 0:
-                aa, bb = a[lag:], b[: n - lag]
-            else:
-                aa, bb = a[: n + lag], b[-lag:]
-            if aa.size < 4:
-                continue
-            br = max(br, float(np.corrcoef(aa, bb)[0, 1]))
-        return br
-
-    r_obs = best_r(x, y)
-    cnt = 0
-    for _ in range(n_perm):
-        yp = rng.permutation(y)
-        r = best_r(x, yp)
-        if r >= r_obs:
-            cnt += 1
-    return float((cnt + 1) / (n_perm + 1))
-
-
-# ---------- helpers ----------
-
-
-def _clip_r(r: float) -> float:
-    return float(max(min(r, 0.999999), -0.999999))
-
-
-def _zcrit(alpha: float) -> float:
-    # erfcinv-based normal quantile. alpha in (0,1)
-    # two-sided use: z = sqrt(2) * erfcinv(alpha)
-    from math import erfcinv, sqrt
-
-    return sqrt(2.0) * erfcinv(alpha)
-
-
-def _nz(x: np.ndarray) -> np.ndarray:
-    return np.asarray(x, float)
-
-
-# ---------- Fisher-z and tests ----------
-
-
-def fisher_z_ci(r: float, n: int, alpha: float = 0.05) -> Tuple[float, float]:
-    if n < 4:
-        raise ValueError("n >= 4 required")
-    r = _clip_r(r)
-    z = 0.5 * math.log((1 + r) / (1 - r))
-    se = 1.0 / math.sqrt(n - 3)
-    zc = _zcrit(alpha)
-    lo = z - zc * se
-    hi = z + zc * se
-    rlo = (math.exp(2 * lo) - 1) / (math.exp(2 * lo) + 1)
-    rhi = (math.exp(2 * hi) - 1) / (math.exp(2 * hi) + 1)
-    return float(rlo), float(rhi)
-
-
-def corr_sig(x: np.ndarray, y: np.ndarray, alpha: float = 0.05) -> dict:
-    x = _nz(x)
-    y = _nz(y)
-    r = float(np.corrcoef(x, y)[0, 1])
-    lo, hi = fisher_z_ci(r, len(x), alpha)
-    return {"r": r, "ci": (lo, hi), "sig": not (lo <= 0.0 <= hi)}
-
-
-def ccf_sig(
-    x: np.ndarray, y: np.ndarray, max_lag: int = 20, alpha: float = 0.05
-) -> dict:
-    x = _nz(x)
-    y = _nz(y)
-    best_r = -1.0
-    best_lag = 0
+    Shifting by more than the lags searched breaks the link and keeps the
+    autocorrelation of both series, which should be stationary and long. With AR(1)
+    noise of coefficient 0.9 a nominal 5% is 11% at 300 samples and 5% at 1,500.
+    """
+    x, y = _pair(x, y)
     n = len(x)
-    for lag in range(-max_lag, max_lag + 1):
-        if lag >= 0:
-            a = x[lag:]
-            b = y[: n - lag]
-        else:
-            a = x[: n + lag]
-            b = y[-lag:]
-        if a.size < 4:
-            continue
-        r = float(np.corrcoef(a, b)[0, 1])
-        if r > best_r:
-            best_r = r
-            best_lag = lag
-    eff_n = n - abs(best_lag)
-    lo, hi = fisher_z_ci(best_r, eff_n, alpha)
-    return {"r": best_r, "lag": best_lag, "ci": (lo, hi), "sig": not (lo <= 0.0 <= hi)}
-
-
-# ---------- multiple testing ----------
+    if n < 4 * max_lag + 10:
+        raise ValueError(f"need at least {4 * max_lag + 10} samples, got {n}")
+    rng = np.random.default_rng(rng)
+    seen = abs(_strongest(x, y, max_lag)[0])
+    shifts = rng.integers(2 * max_lag + 1, n - 2 * max_lag, size=n_perm)
+    hits = sum(
+        abs(_strongest(x, np.roll(y, shift), max_lag)[0]) >= seen for shift in shifts
+    )
+    return (hits + 1) / (n_perm + 1)
 
 
 def fdr_bh(p: np.ndarray, alpha: float = 0.05) -> np.ndarray:
-    p = np.asarray(p, float).ravel()
-    m = p.size
-    order = np.argsort(p)
-    ranked = p[order]
-    thresh = alpha * (np.arange(1, m + 1) / m)
-    k = np.where(ranked <= thresh)[0]
-    if k.size == 0:
-        return np.zeros_like(p, dtype=bool)
-    kmax = k.max()
-    cut = ranked[kmax]
-    out = p <= cut
-    return out.reshape(p.shape)
-
-
-# ---------- surrogates ----------
+    """Which p-values to reject at false discovery rate ``alpha``, in any shape."""
+    p = np.asarray(p, float)
+    ranked = np.sort(p, axis=None)
+    passed = np.flatnonzero(ranked <= alpha * np.arange(1, p.size + 1) / p.size)
+    if len(passed) == 0:
+        return np.zeros(p.shape, dtype=bool)
+    return p <= ranked[passed[-1]]
 
 
 def surrogate_circular(x: np.ndarray, rng=None) -> np.ndarray:
-    rng = np.random.default_rng(None if rng is None else rng)
-    n = len(x)
-    s = rng.integers(0, n)
-    return np.roll(_nz(x), int(s))
+    """The series started at a random sample and wrapped around."""
+    x = np.asarray(x, float)
+    return np.roll(x, int(np.random.default_rng(rng).integers(0, len(x))))
 
 
 def surrogate_phase(x: np.ndarray, rng=None) -> np.ndarray:
-    """Phase randomization surrogate. Uses Rust implementation if available."""
-    if _surr_phase_rs is not None:
-        seed = int(rng) if rng is not None else 3363
-        return _surr_phase_rs(x, seed)
-    # Python fallback
-    rng = np.random.default_rng(None if rng is None else rng)
-    x = _nz(x)
-    X = np.fft.rfft(x)
-    mag = np.abs(X)
-    ph = np.angle(X)
-    rnd = rng.uniform(-np.pi, np.pi, size=ph.shape)
-    rnd[0] = ph[0]
-    if x.size % 2 == 0 and rnd.size > 1:
-        rnd[-1] = ph[-1]
-    Y = mag * np.exp(1j * rnd)
-    y = np.fft.irfft(Y, n=x.size)
-    return np.real(y)
+    """A series with the power spectrum of ``x`` and random phases."""
+    x = np.asarray(x, float)
+    rng = np.random.default_rng(rng)
+    spectrum = np.fft.rfft(x)
+    turn = np.exp(1j * rng.uniform(-np.pi, np.pi, size=len(spectrum)))
+    turn[0] = 1
+    if len(x) % 2 == 0:
+        turn[-1] = 1  # the Nyquist term of a real series is real
+    return np.fft.irfft(spectrum * turn, n=len(x))
 
 
 def iaaft(x: np.ndarray, iters: int = 50, rng=None) -> np.ndarray:
@@ -231,7 +236,7 @@ def iaaft(x: np.ndarray, iters: int = 50, rng=None) -> np.ndarray:
         return _iaaft_rs(x, iters, seed)
     # Python fallback
     rng = np.random.default_rng(None if rng is None else rng)
-    x = _nz(x)
+    x = np.asarray(x, float)
     sorted_x = np.sort(x)
     y = sorted_x[np.argsort(rng.standard_normal(x.size))]
     Xmag = np.abs(np.fft.rfft(x))
@@ -258,7 +263,7 @@ def iaaft_legacy(x: np.ndarray, iters: int = 50, rng=None) -> np.ndarray:
         return _iaaft_legacy_rs(x, iters, seed)
     # Python fallback
     rng = np.random.default_rng(None if rng is None else rng)
-    x = _nz(x)
+    x = np.asarray(x, float)
     y = np.sort(x)[np.argsort(rng.standard_normal(x.size))]
     Xmag = np.abs(np.fft.rfft(x))
     for _ in range(iters):
@@ -269,322 +274,80 @@ def iaaft_legacy(x: np.ndarray, iters: int = 50, rng=None) -> np.ndarray:
     return y
 
 
-# ---------- link significance on distance threshold ----------
-
-
-def link_significance_from_D(
-    D: np.ndarray, eps: float, alpha: float = 0.05, n_surr: int = 200, rng=None
-) -> dict:
-    rng = np.random.default_rng(None if rng is None else rng)
-    D = _nz(D)
-    n = D.shape[0]
-    A = (D <= eps).astype(int)
-    mask = np.triu(np.ones_like(A, dtype=bool), 1)
-    pvals = np.ones_like(D, dtype=float)
-    for i in range(n):
-        for j in range(i + 1, n):
-            d_obs = D[i, j]
-            cnt = 0
-            for _ in range(n_surr):
-                perm = rng.permutation(n)
-                d_s = D[perm[i], perm[j]]
-                if d_s <= d_obs:
-                    cnt += 1
-            p = (cnt + 1) / (n_surr + 1)
-            pvals[i, j] = p
-            pvals[j, i] = p
-    p_flat = pvals[mask]
-    sig_flat = fdr_bh(p_flat, alpha=alpha)
-    sig = np.zeros_like(A, dtype=int)
-    sig[mask] = sig_flat.astype(int)
-    sig = sig + sig.T
-    sig = (sig > 0).astype(int) * A
-    return {"sig_adj": sig, "pvals": pvals}
-
-
-# ---------- motif z-scores ----------
-
-
 def motif_zscore(G: nx.Graph, stat_fn, n_surr: int = 200, rng=None) -> dict:
-    rng = np.random.default_rng(None if rng is None else rng)
-    val = float(stat_fn(G))
-    vals = []
-    H = G.copy()
-    m = H.number_of_edges()
-    tries = 100 * m if m > 0 else 0
+    """
+    Z-score of a graph statistic against rewired graphs of the same degrees.
+
+    ``z`` is 0 if every rewired graph has the value of ``G``, as when its degrees
+    allow no other graph.
+    """
+    rng = np.random.default_rng(rng)
+    value = float(stat_fn(G))
+    links = G.number_of_edges()
+    values = []
     for _ in range(n_surr):
-        S = H.copy()
-        if m > 0:
-            try:
-                nx.double_edge_swap(S, nswap=5 * m, max_tries=tries)
-            except Exception:
-                pass
-        vals.append(float(stat_fn(S)))
-    mu = float(np.mean(vals))
-    sd = float(np.std(vals, ddof=1) + 1e-12)
-    z = (val - mu) / sd
-    return {"value": val, "mu": mu, "sd": sd, "z": float(z)}
-
-
-# ---------- RQA on recurrence matrices ----------
+        rewired = nx.Graph(G) if not G.is_directed() else nx.DiGraph(G)
+        swap = nx.directed_edge_swap if G.is_directed() else nx.double_edge_swap
+        try:
+            seed = int(rng.integers(2**31))
+            swap(rewired, nswap=5 * links, max_tries=100 * max(links, 1), seed=seed)
+        except nx.NetworkXException:
+            # Too few edges, or no more legal swaps. Those done so far stand.
+            pass
+        values.append(float(stat_fn(rewired)))
+    mu, sd = float(np.mean(values)), float(np.std(values, ddof=1))
+    if sd > 1e-12 * (1 + abs(mu)):
+        z = (value - mu) / sd
+    else:
+        z = 0.0 if math.isclose(value, mu, abs_tol=1e-9) else math.copysign(
+            math.inf, value - mu
+        )
+    return {"value": value, "mu": mu, "sd": sd, "z": z}
 
 
 def rqa_measures(A: np.ndarray, lmin: int = 2) -> dict:
-    B = (_nz(A) > 0).astype(int)
-    n = B.shape[0]
-    RR = float(B.sum() / (n * n))
-    diag_lens = []
-    for d in range(-n + 1, n):
-        line = np.diag(B, k=d)
-        run = 0
-        for v in line:
-            if v:
-                run += 1
-            elif run:
-                diag_lens.append(run)
-                run = 0
-        if run:
-            diag_lens.append(run)
-    long = [L for L in diag_lens if L >= lmin]
-    DET = 0.0 if len(diag_lens) == 0 else float(sum(long) / max(1, sum(diag_lens)))
-    L = 0.0 if len(long) == 0 else float(np.mean(long))
-    return {"RR": RR, "DET": DET, "L": L}
-
-
-# ---------- partial correlation ----------
+    """Recurrence rate, determinism and mean diagonal line, see :func:`rqa_full`."""
+    found = rqa_full(A, lmin=lmin)
+    return {key: found[key] for key in ("RR", "DET", "L")}
 
 
 def partial_corr(X: np.ndarray) -> np.ndarray:
-    X = _nz(X)
-    X = (X - X.mean(axis=1, keepdims=True)) / (
-        X.std(axis=1, ddof=1, keepdims=True) + 1e-12
-    )
-    S = np.corrcoef(X)
-    P = np.linalg.pinv(S)
-    D = np.diag(P)
-    out = -P / np.sqrt(np.outer(D, D))
+    """Correlation of each pair of rows of ``X`` given all other rows."""
+    X = np.asarray(X, float)
+    precision = np.linalg.pinv(np.corrcoef(X))
+    size = np.sqrt(np.diag(precision))
+    out = -precision / np.outer(size, size)
     np.fill_diagonal(out, 1.0)
     return out
 
 
 def partial_corr_sig(R: np.ndarray, n: int, alpha: float = 0.05) -> np.ndarray:
-    R = _nz(R)
-    p = R.shape[0]
-    Z = 0.5 * np.log((1 + R) / (1 - R + 1e-12))
-    se = 1.0 / math.sqrt(max(n - p, 4))
-    zc = _zcrit(alpha)
-    lo = Z - zc * se
-    hi = Z + zc * se
-    Rlo = (np.exp(2 * lo) - 1) / (np.exp(2 * lo) + 1)
-    Rhi = (np.exp(2 * hi) - 1) / (np.exp(2 * hi) + 1)
-    sig = ~((Rlo <= 0.0) & (0.0 <= Rhi))
+    """
+    Which partial correlations differ from zero, each at level ``alpha``.
+
+    ``R`` is from :func:`partial_corr` on ``n`` independent samples. Given the
+    ``p - 2`` other rows, Fisher's z has variance ``1 / (n - p - 1)``.
+    """
+    R = np.asarray(R, float)
+    free = n - len(R) - 1
+    if free < 1:
+        raise ValueError(f"{len(R)} series need more than {len(R) + 1} samples")
+    z = np.arctanh(np.clip(R, -1 + 1e-15, 1 - 1e-15))
+    sig = np.abs(z) * math.sqrt(free) > st.norm.isf(alpha / 2)
     np.fill_diagonal(sig, False)
     return sig
-
-
-# ---------- usage shims ----------
 
 
 def link_mask_from_distance(
     D: np.ndarray, target_density: float
 ) -> Tuple[np.ndarray, float]:
-    D = _nz(D)
+    D = np.asarray(D, float)
     tri = D[np.triu_indices_from(D, 1)]
     eps = float(np.quantile(tri, target_density))
     A = (D <= eps).astype(int)
     np.fill_diagonal(A, 0)
     A = np.maximum(A, A.T)
     return A, eps
-
-
-def fisher_z_ci(r: float, n: int, alpha: float = 0.05):
-    if n < 4:
-        raise ValueError("n must be >= 4")
-    r = max(min(r, 0.999999), -0.999999)
-    z = 0.5 * math.log((1 + r) / (1 - r))
-    se = 1.0 / math.sqrt(n - 3)
-    zcrit = abs(
-        np.quantile(np.random.standard_normal(1_000_000), alpha / 2)
-    )  # simple draw-free replacement below
-    # better: exact
-    from math import erfcinv, sqrt
-
-    zcrit = sqrt(2) * erfcinv(alpha)
-    lo = z - zcrit * se
-    hi = z + zcrit * se
-    rlo = (math.exp(2 * lo) - 1) / (math.exp(2 * lo) + 1)
-    rhi = (math.exp(2 * hi) - 1) / (math.exp(2 * hi) + 1)
-    return rlo, rhi
-
-
-def corr_sig(x: np.ndarray, y: np.ndarray, alpha: float = 0.05):
-    x = np.asarray(x, float)
-    y = np.asarray(y, float)
-    r = float(np.corrcoef(x, y)[0, 1])
-    lo, hi = fisher_z_ci(r, len(x), alpha)
-    return {"r": r, "ci": (lo, hi), "sig": not (lo <= 0.0 <= hi)}
-
-
-def ccf_sig(x: np.ndarray, y: np.ndarray, max_lag: int = 20, alpha: float = 0.05):
-    x = np.asarray(x, float)
-    y = np.asarray(y, float)
-    best = (-1.0, 0)  # r, lag
-    for lag in range(-max_lag, max_lag + 1):
-        if lag >= 0:
-            a, b = x[lag:], y[: len(x) - lag]
-        else:
-            a, b = x[: len(x) + lag], y[-lag:]
-        if len(a) < 4:
-            continue
-        r = float(np.corrcoef(a, b)[0, 1])
-        if r > best[0]:
-            best = (r, lag)
-    lo, hi = fisher_z_ci(best[0], len(x) - abs(best[1]), alpha)
-    return {"r": best[0], "lag": best[1], "ci": (lo, hi), "sig": not (lo <= 0.0 <= hi)}
-
-
-def surrogate_circular(x: np.ndarray, k: int, rng=None):
-    rng = np.random.default_rng(None if rng is None else rng)
-    n = len(x)
-    s = rng.integers(0, n)
-    return np.roll(x, s)
-
-
-def surrogate_phase(x: np.ndarray, rng=None):
-    rng = np.random.default_rng(None if rng is None else rng)
-    X = np.fft.rfft(x)
-    mag = np.abs(X)
-    ph = np.angle(X)
-    rand = rng.uniform(-np.pi, np.pi, size=ph.shape)
-    rand[0] = ph[0]
-    if rand.shape[0] > 1 and (len(x) % 2 == 0):
-        rand[-1] = ph[-1]
-    Y = mag * np.exp(1j * rand)
-    y = np.fft.irfft(Y, n=len(x))
-    return np.real(y)
-
-
-def iAAFT(x: np.ndarray, iters: int = 50, rng=None):
-    rng = np.random.default_rng(None if rng is None else rng)
-    x = np.asarray(x, float)
-    y = np.sort(x)[np.argsort(rng.standard_normal(len(x)))]
-    Xmag = np.abs(np.fft.rfft(x))
-    for _ in range(iters):
-        Y = np.fft.rfft(y)
-        Y = Xmag * np.exp(1j * np.angle(Y))
-        y = np.fft.irfft(Y, n=len(x))
-        y = np.sort(y)[np.argsort(np.argsort(x))]
-    return y
-
-
-def link_significance_from_D(
-    D: np.ndarray,
-    eps: float,
-    alpha: float = 0.05,
-    n_surr: int = 200,
-    method: str = "circular",
-    rng=None,
-):
-    rng = np.random.default_rng(None if rng is None else rng)
-    n = D.shape[0]
-    tri = D[np.triu_indices(n, 1)]
-    thr = eps
-    A = (D <= thr).astype(int)
-    # simple null by row/col shuffle on D
-    counts = np.zeros_like(A, dtype=float)
-    for _ in range(n_surr):
-        perm = rng.permutation(n)
-        Ds = D[perm][:, perm]
-        As = (Ds <= thr).astype(int)
-        counts += As
-    p = 1.0 - counts / n_surr
-    sig = (A == 1) & (p < alpha)
-    return sig.astype(int), p
-
-
-def motif_zscores(G: nx.Graph, stat_fn, n_surr: int = 200, rng=None):
-    rng = np.random.default_rng(None if rng is None else rng)
-    val = stat_fn(G)
-    vals = []
-    H = G.copy()
-    for _ in range(n_surr):
-        Hs = H.copy()
-        try:
-            nx.double_edge_swap(
-                Hs, nswap=5 * Hs.number_of_edges(), max_tries=100 * Hs.number_of_edges()
-            )
-        except Exception:
-            pass
-        vals.append(stat_fn(Hs))
-    mu = float(np.mean(vals))
-    sd = float(np.std(vals, ddof=1) + 1e-12)
-    z = (val - mu) / sd
-    return {"value": val, "mu": mu, "sd": sd, "z": z}
-
-
-def rqa_measures(A: np.ndarray):
-    B = (A > 0).astype(int)
-    n = B.shape[0]
-    RR = B.sum() / (n * n)
-    diag_lens = []
-    for d in range(-n + 1, n):
-        line = np.diag(B, k=d)
-        run = 0
-        for v in line:
-            if v:
-                run += 1
-            elif run:
-                diag_lens.append(run)
-                run = 0
-        if run:
-            diag_lens.append(run)
-    DET = (
-        0.0
-        if len(diag_lens) == 0
-        else sum(l for l in diag_lens if l >= 2) / max(1, sum(diag_lens))
-    )
-    L = (
-        float(np.mean([l for l in diag_lens if l >= 2]))
-        if any(l >= 2 for l in diag_lens)
-        else 0.0
-    )
-    return {"RR": RR, "DET": DET, "L": L}
-
-
-def corr_sig(x: np.ndarray, y: np.ndarray, alpha: float = 0.05):
-    x = _nz(x)
-    y = _nz(y)
-    r = float(np.corrcoef(x, y)[0, 1])
-    lo, hi = fisher_z_ci(r, len(x), alpha)
-    sig = not (lo <= 0.0 <= hi)
-    return CorrSigResult(r=r, n=len(x), ci=(lo, hi), alpha=alpha, sig=sig)
-
-
-def ccf_sig(x: np.ndarray, y: np.ndarray, max_lag: int = 20, alpha: float = 0.05):
-    x = _nz(x)
-    y = _nz(y)
-    best_r = -1.0
-    best_lag = 0
-    n = len(x)
-    for lag in range(-max_lag, max_lag + 1):
-        if lag >= 0:
-            a = x[lag:]
-            b = y[: n - lag]
-        else:
-            a = x[: n + lag]
-            b = y[-lag:]
-        if a.size < 4:
-            continue
-        r = float(np.corrcoef(a, b)[0, 1])
-        if r > best_r:
-            best_r = r
-            best_lag = lag
-    eff_n = n - abs(best_lag)
-    lo, hi = fisher_z_ci(best_r, eff_n, alpha)
-    sig = not (lo <= 0.0 <= hi)
-    return CCFResult(
-        r=best_r, lag=best_lag, n_eff=eff_n, ci=(lo, hi), alpha=alpha, sig=sig
-    )
 
 
 def _embed_fixed_length(
@@ -603,12 +366,16 @@ def _embed_fixed_length(
     return out
 
 
-def _nearest_neighbour(points: np.ndarray, block: int = 256):
-    """Euclidean nearest neighbour of each row, excluding the row itself.
+#: Separations below this fraction of the standard deviation are rounding error.
+_SAME = 1e-12
 
-    Returns ``(distances, indices)``. Ties resolve to the lowest index, and
-    distances are computed from coordinate differences directly rather than via
-    a Gram matrix, so this matches the Rust implementation bit for bit.
+
+def _nearest_neighbour(
+    points: np.ndarray, *, chebyshev: bool = False, beyond: float = -1.0, block=256
+):
+    """Nearest neighbour of each row farther away than ``beyond``, not itself.
+
+    Returns ``(distances, indices)``, with infinite distance where there is none.
     Evaluated in row blocks to bound peak memory.
     """
     n_points = points.shape[0]
@@ -617,12 +384,16 @@ def _nearest_neighbour(points: np.ndarray, block: int = 256):
     for start in range(0, n_points, block):
         stop = min(start + block, n_points)
         diff = points[start:stop, None, :] - points[None, :, :]
-        squared = np.einsum("ijk,ijk->ij", diff, diff)
+        if chebyshev:
+            apart = np.abs(diff).max(axis=2)
+        else:
+            apart = np.sqrt(np.einsum("ijk,ijk->ij", diff, diff))
         rows = np.arange(stop - start)
-        squared[rows, np.arange(start, stop)] = np.inf
-        nearest = np.argmin(squared, axis=1)
+        apart[rows, np.arange(start, stop)] = np.inf
+        apart[apart <= beyond] = np.inf
+        nearest = np.argmin(apart, axis=1)
         indices[start:stop] = nearest
-        distances[start:stop] = np.sqrt(squared[rows, nearest])
+        distances[start:stop] = apart[rows, nearest]
     return distances, indices
 
 
@@ -631,82 +402,70 @@ def false_nearest_neighbors(
 ):
     """False-nearest-neighbour fraction for embedding dimensions ``1..m_max-1``.
 
-    A neighbour is false when unfolding into one more dimension separates it by
-    more than ``Rtol`` relative to its current distance, or by more than
-    ``Atol`` in absolute terms. Dimensions with fewer than two embedded points
+    Kennel, Brown & Abarbanel (1992). With ``d`` the distance to the nearest
+    neighbour and ``a`` the separation the next coordinate adds, the neighbour is
+    false if ``a / d > Rtol``, or if ``sqrt(d**2 + a**2) / std(x) > Atol``. Neither
+    depends on the units of ``x``. Dimensions with fewer than two embedded points
     score 1.0.
 
-    Uses the Rust implementation when available; the NumPy path below is
-    numerically equivalent.
+    Uses the Rust implementation when available. The NumPy path below computes
+    the same thing.
     """
     if _fnn_rs is not None:
         return _fnn_rs(x, m_max, tau, Rtol, Atol)
-    # Python fallback
     x = np.asarray(x, float)
-    n = x.size
     if m_max < 2:
         raise ValueError("m_max >= 2")
-
-    out = []
+    size = np.std(x)
+    out = np.ones(m_max - 1)
     for m in range(1, m_max):
-        # Both reconstructions must span the same points, so the length is the
-        # one valid for m + 1 dimensions.
-        length = n - m * tau
+        length = x.size - m * tau
         if length < 2:
-            out.append(1.0)
             continue
-        lower = _embed_fixed_length(x, m, tau, length)
-        higher = _embed_fixed_length(x, m + 1, tau, length)
-
-        distance, neighbour = _nearest_neighbour(lower)
-        # The coordinate the extra dimension adds, for the point and its
-        # neighbour. One value per point: the criterion is per point.
-        added = np.abs(higher[:, m] - higher[neighbour, m])
-
-        degenerate = (distance == 0.0) | np.isnan(added)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            ratio = added / distance
-        false = degenerate | (ratio > Rtol) | (added > Atol)
-        out.append(float(np.count_nonzero(false)) / length)
-    return np.array(out)
+        d, j = _nearest_neighbour(_embed_fixed_length(x, m, tau, length))
+        ahead = x[m * tau :]
+        added = np.abs(ahead - ahead[j])
+        false = added > np.maximum(Rtol * d, _SAME * size)
+        false |= np.sqrt(d * d + added * added) > Atol * size
+        out[m - 1] = np.count_nonzero(false) / length
+    return out
 
 
 def cao_e1_e2(x: np.ndarray, m_max: int = 10, tau: int = 1):
-    """Cao's E1 and E2 statistics for embedding dimensions ``1..m_max-1``.
+    """Cao's E1 and E2 for embedding dimensions ``1..m_max-1``.
 
-    E1 saturates at the minimum sufficient embedding dimension. E2 stays near
-    1.0 for stochastic data and departs from it for deterministic data. E1 has
-    ``m_max - 1`` entries and E2 has ``m_max - 2``.
+    Cao (1997). ``E(m)`` is the mean factor by which one more coordinate stretches
+    the distance to the nearest neighbour, in the maximum norm, and
+    ``E1(m) = E(m+1) / E(m)``. ``E*(m)`` is the mean separation that coordinate
+    adds, and ``E2(m) = E*(m+1) / E*(m)``. E1 levels off near 1 once ``m`` is
+    sufficient. E2 is near 1 at every ``m`` for independent noise and departs from
+    it at some ``m`` for a deterministic series. Both are free of units.
 
-    Uses the Rust implementation when available; the NumPy path below is
-    numerically equivalent.
+    Uses the Rust implementation when available. The NumPy path below computes
+    the same thing.
     """
     if _cao_rs is not None:
         return _cao_rs(x, m_max, tau)
-    # Python fallback
     x = np.asarray(x, float)
-    n = x.size
     if m_max < 2:
         raise ValueError("m_max >= 2")
-
-    E1 = []
-    E2 = []
-    for m in range(1, m_max):
-        length = n - m * tau
+    same = _SAME * np.std(x)
+    stretch, gap = np.full((2, m_max), np.nan)
+    for m in range(1, m_max + 1):
+        length = x.size - m * tau
         if length < 2:
-            E1.append(np.nan)
-            if m > 1:
-                E2.append(np.nan)
             continue
-        lower = _embed_fixed_length(x, m, tau, length)
-        higher = _embed_fixed_length(x, m + 1, tau, length)
-
-        distance, neighbour = _nearest_neighbour(lower)
-        separation = np.linalg.norm(higher - higher[neighbour], axis=1)
-        E1.append(float(np.mean(separation / np.maximum(distance, 1e-12))))
-        if m > 1:
-            E2.append(float(np.mean(np.abs(higher[:, m] - higher[neighbour, m]))))
-    return np.array(E1), np.array(E2)
+        points = _embed_fixed_length(x, m, tau, length)
+        d, j = _nearest_neighbour(points, chebyshev=True, beyond=same)
+        found = np.isfinite(d)
+        if not found.any():
+            continue
+        ahead = x[m * tau :]
+        added = np.abs(ahead - ahead[j])[found]
+        stretch[m - 1] = np.mean(np.maximum(added, d[found]) / d[found])
+        gap[m - 1] = np.mean(added)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return stretch[1:] / stretch[:-1], gap[1:] / gap[:-1]
 
 
 def permutation_entropy(x: np.ndarray, order: int = 3, delay: int = 1) -> float:
@@ -727,63 +486,43 @@ def permutation_entropy(x: np.ndarray, order: int = 3, delay: int = 1) -> float:
     return float(-(p * np.log(p)).sum() / math.log(math.factorial(order))) + 0.0
 
 
+def _runs(line: np.ndarray) -> np.ndarray:
+    """Lengths of the unbroken runs of True."""
+    edges = np.flatnonzero(np.diff(np.concatenate([[False], line, [False]])))
+    return edges[1::2] - edges[::2]
+
+
 def rqa_full(A: np.ndarray, lmin: int = 2, vmin: int = 2) -> dict:
-    B = (np.asarray(A) > 0).astype(int)
-    n = B.shape[0]
-    RR = float(B.sum() / (n * n))
+    """
+    Recurrence quantification of a square matrix (Marwan et al. 2007).
 
-    def runs(line):
-        out = []
-        c = 0
-        for v in line:
-            if v:
-                c += 1
-            elif c:
-                out.append(c)
-                c = 0
-        if c:
-            out.append(c)
-        return out
+    RR is the share of recurrent pairs, DET and LAM the share of recurrent points on
+    diagonal lines of at least ``lmin`` and vertical ones of at least ``vmin``, L and
+    TT the mean lengths of those lines, Lmax the longest diagonal, and ENTR the
+    entropy of the diagonal lengths in nats.
 
-    diag = []
-    vert = []
-    for d in range(-n + 1, n):
-        diag += runs(np.diag(B, k=d))
-    for j in range(B.shape[1]):
-        vert += runs(B[:, j])
-    DET = 0.0 if not diag else sum(L for L in diag if L >= lmin) / max(1, sum(diag))
-    L = (
-        0.0
-        if not diag
-        else (
-            float(np.mean([L for L in diag if L >= lmin]))
-            if any(L >= lmin for L in diag)
-            else 0.0
-        )
-    )
-    Lmax = 0 if not diag else int(max(diag))
-    ENTR = 0.0
-    dl = [L for L in diag if L >= lmin]
-    if dl:
-        counts = np.bincount(dl)
-        p = counts[counts > 0] / counts.sum()
-        ENTR = float(-(p * np.log(p)).sum())
-    LAM = 0.0 if not vert else sum(V for V in vert if V >= vmin) / max(1, sum(vert))
-    TT = (
-        0.0
-        if not vert
-        else (
-            float(np.mean([V for V in vert if V >= vmin]))
-            if any(V >= vmin for V in vert)
-            else 0.0
-        )
-    )
+    A state always recurs with itself. If the whole main diagonal is set it is left
+    out, so a matrix gives the same RR, DET, L, Lmax and ENTR with or without it.
+    """
+    B = np.asarray(A) > 0
+    n = len(B)
+    if B.ndim != 2 or B.shape[0] != B.shape[1]:
+        raise ValueError(f"A must be square, got shape {B.shape}")
+    own = bool(np.diag(B).all())
+    points = int(B.sum()) - (n if own else 0)
+    pairs = n * n - (n if own or not np.diag(B).any() else 0)
+    diagonal = [_runs(np.diag(B, k)) for k in range(1 - n, n) if k or not own]
+    diagonal = np.concatenate([np.empty(0, dtype=int), *diagonal])
+    vertical = np.concatenate([_runs(column) for column in B.T])
+    long, tall = diagonal[diagonal >= lmin], vertical[vertical >= vmin]
+    share = np.bincount(long)[1:] / max(1, len(long)) if len(long) else np.empty(0)
+    share = share[share > 0]
     return {
-        "RR": RR,
-        "DET": DET,
-        "L": L,
-        "Lmax": Lmax,
-        "ENTR": ENTR,
-        "LAM": LAM,
-        "TT": TT,
+        "RR": points / pairs if pairs else 0.0,
+        "DET": float(long.sum() / points) if points else 0.0,
+        "L": float(long.mean()) if len(long) else 0.0,
+        "Lmax": int(diagonal.max(initial=0)),
+        "ENTR": float(-(share * np.log(share)).sum()) + 0.0,
+        "LAM": float(tall.sum() / vertical.sum()) if len(vertical) else 0.0,
+        "TT": float(tall.mean()) if len(tall) else 0.0,
     }

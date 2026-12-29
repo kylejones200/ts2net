@@ -22,7 +22,8 @@ except ImportError:
 def compute_clustering(
     G: Union[nx.Graph, nx.DiGraph],
     method: str = "average",
-    sample_size: Optional[int] = None
+    sample_size: Optional[int] = None,
+    seed: int | None = None,
 ) -> Dict[str, float]:
     """
     Compute clustering coefficient metrics.
@@ -64,7 +65,9 @@ def compute_clustering(
         if sample_size and G_und.number_of_nodes() > sample_size:
             # Sample nodes for large graphs
             nodes = list(G_und.nodes())
-            sampled = np.random.choice(nodes, size=sample_size, replace=False)
+            rng = np.random.default_rng(seed)
+            picked = rng.choice(len(nodes), size=sample_size, replace=False)
+            sampled = [nodes[i] for i in picked]
             local_clustering = nx.clustering(G_und, nodes=sampled)
             clustering_values = list(local_clustering.values())
             results["avg_clustering"] = float(np.mean(clustering_values))
@@ -89,7 +92,8 @@ def compute_path_lengths(
     G: Union[nx.Graph, nx.DiGraph],
     method: str = "average",
     sample_size: Optional[int] = None,
-    weight: Optional[str] = None
+    weight: Optional[str] = None,
+    seed: int | None = None,
 ) -> Dict[str, float]:
     """
     Compute shortest path length metrics.
@@ -146,7 +150,9 @@ def compute_path_lengths(
     if sample_size and G_und.number_of_nodes() > sample_size:
         # Sample node pairs for large graphs
         nodes = list(G_und.nodes())
-        sampled = np.random.choice(nodes, size=min(sample_size, len(nodes)), replace=False)
+        size = min(sample_size, len(nodes))
+        picked = np.random.default_rng(seed).choice(len(nodes), size, replace=False)
+        sampled = [nodes[i] for i in picked]
         path_lengths = []
         for i, u in enumerate(sampled):
             for v in sampled[i+1:]:
@@ -193,7 +199,7 @@ def compute_modularity(
     method: str = "louvain",
     weight: Optional[str] = None,
     resolution: float = 1.0,
-    seed: Optional[int] = None
+    seed: int | None = None
 ) -> Dict[str, Union[float, dict]]:
     """
     Compute modularity and community structure.
@@ -247,17 +253,9 @@ def compute_modularity(
         )
         communities = list(communities_generator)
     elif method == "leiden":
-        try:
-            communities_generator = community.leiden_communities(
-                G_und, weight=weight, resolution_parameter=resolution, seed=seed
-            )
-            communities = list(communities_generator)
-        except AttributeError:
-            # Fallback to louvain if leiden not available
-            communities_generator = community.louvain_communities(
-                G_und, weight=weight, resolution=resolution, seed=seed
-            )
-            communities = list(communities_generator)
+        from .communities import _leiden_sets
+
+        communities = _leiden_sets(G_und, weight, resolution, seed)
     elif method == "greedy":
         # greedy_modularity_communities doesn't support seed or resolution parameters in all versions
         try:
@@ -328,21 +326,31 @@ def network_metrics(
         include = ["clustering", "path_lengths", "modularity"]
     
     results = {}
-    
+    # One keyword, three functions. Each gets it only if it is one of its own.
+    method = kwargs.pop("method", None)
+    owners = {
+        "clustering": {"average", "global", "local"},
+        "path_lengths": {"average", "diameter", "eccentricity"},
+        "modularity": {"louvain", "leiden", "greedy", "label_propagation"},
+    }
+    if method is not None and not any(method in names for names in owners.values()):
+        raise ValueError(f"Unknown method: {method}")
+    chosen = {k: {"method": method} if method in v else {} for k, v in owners.items()}
+
     if "clustering" in include:
-        clustering_kwargs = {k: v for k, v in kwargs.items() if k in ["method", "sample_size"]}
+        clustering_kwargs = {k: v for k, v in kwargs.items() if k in ["sample_size", "seed"]} | chosen["clustering"]
         if sample_size:
             clustering_kwargs["sample_size"] = sample_size
         results.update(compute_clustering(G, **clustering_kwargs))
     
     if "path_lengths" in include:
-        path_kwargs = {k: v for k, v in kwargs.items() if k in ["method", "sample_size", "weight"]}
+        path_kwargs = {k: v for k, v in kwargs.items() if k in ["sample_size", "weight", "seed"]} | chosen["path_lengths"]
         if sample_size:
             path_kwargs["sample_size"] = sample_size
         results.update(compute_path_lengths(G, **path_kwargs))
     
     if "modularity" in include:
-        modularity_kwargs = {k: v for k, v in kwargs.items() if k in ["method", "weight", "resolution", "seed"]}
+        modularity_kwargs = {k: v for k, v in kwargs.items() if k in ["weight", "resolution", "seed"]} | chosen["modularity"]
         results.update(compute_modularity(G, **modularity_kwargs))
     
     return results

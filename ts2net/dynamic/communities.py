@@ -4,6 +4,8 @@ Temporal community tracking across graph windows.
 
 from __future__ import annotations
 
+from collections import Counter
+
 import networkx as nx
 import numpy as np
 
@@ -38,6 +40,22 @@ def community_labels(G: nx.Graph) -> dict[int, int]:
     return labels
 
 
+def partition_overlap(a: dict, b: dict) -> float:
+    """Jaccard index of the node pairs that two partitions put together."""
+    common = [node for node in a if node in b]
+    if not common:
+        return float("nan")
+
+    def together(groups) -> int:
+        return sum(size * (size - 1) // 2 for size in Counter(groups).values())
+
+    both = together((a[node], b[node]) for node in common)
+    first = together(a[node] for node in common)
+    second = together(b[node] for node in common)
+    either = first + second - both
+    return both / either if either else 1.0
+
+
 def track_communities(
     graphs: list[nx.Graph],
 ) -> dict[str, object]:
@@ -48,8 +66,10 @@ def track_communities(
     -------
     dict
         ``labels_per_window`` (list of node->community dicts),
-        ``n_communities`` (array), ``stability`` (mean Jaccard overlap
-        of consecutive community partitions).
+        ``n_communities`` (array), ``stability`` (array). Stability is the
+        share of node pairs together in both of two consecutive windows, among
+        pairs together in either. It uses the nodes that both windows have and is
+        NaN if there are none. Community numbers mean nothing across windows.
     """
     if not graphs:
         return {
@@ -64,16 +84,8 @@ def track_communities(
         dtype=np.int64,
     )
 
-    stability: list[float] = []
-    for i in range(len(labels_per_window) - 1):
-        a = labels_per_window[i]
-        b = labels_per_window[i + 1]
-        common = set(a) & set(b)
-        if not common:
-            stability.append(0.0)
-            continue
-        same = sum(1 for n in common if a[n] == b[n])
-        stability.append(same / len(common))
+    pairs = zip(labels_per_window[:-1], labels_per_window[1:], strict=True)
+    stability = [partition_overlap(a, b) for a, b in pairs]
 
     return {
         "labels_per_window": labels_per_window,

@@ -229,9 +229,8 @@ def plot_degree_ccdf(
     
     # Compute CCDF
     unique_degrees, counts = np.unique(degrees, return_counts=True)
-    n = len(degrees)
-    cdf = np.cumsum(counts) / n
-    ccdf = 1 - cdf
+    # P(degree >= k), so the largest degree has a point on the log scale
+    ccdf = np.cumsum(counts[::-1])[::-1] / len(degrees)
     
     # Plot on log scale
     ax.semilogy(unique_degrees, ccdf, 'o-', markersize=4, 
@@ -245,7 +244,7 @@ def plot_degree_ccdf(
         ax.spines['right'].set_visible(False)
     
     ax.set_xlabel('Degree')
-    ax.set_ylabel('CCDF (log scale)')
+    ax.set_ylabel('Share of nodes with at least this degree')
     
     if title:
         ax.set_title(title)
@@ -264,7 +263,7 @@ def plot_method_comparison(
     Creates a small table graphic with three aligned dot plots:
     - Edge count
     - Average degree
-    - Normalized density (edges / n)
+    - Density (edges over possible edges)
     
     Uses one axis per metric. Zones/methods on y-axis.
     
@@ -395,7 +394,7 @@ def plot_window_feature_map(
             feature_names = [k for k in df_window_features[0].keys() 
                            if k not in ['window_start', 'window_end']]
         data_matrix = np.array([[d.get(f, 0) for f in feature_names] 
-                                for d in df_window_features])
+                                for d in df_window_features]).T
     
     n_features, n_windows = data_matrix.shape
     
@@ -412,13 +411,11 @@ def plot_window_feature_map(
         fig, ax = plt.subplots(figsize=figsize)
     
     # Normalize each feature for better visualization
-    data_normalized = np.zeros_like(data_matrix)
+    data_normalized = np.zeros(data_matrix.shape)
     for i in range(n_features):
         col = data_matrix[i, :]
         if np.std(col) > 0:
             data_normalized[i, :] = (col - np.mean(col)) / np.std(col)
-        else:
-            data_normalized[i, :] = col
     
     # Create heatmap with neutral colormap
     im = ax.imshow(data_normalized, aspect='auto', cmap='RdYlBu_r', 

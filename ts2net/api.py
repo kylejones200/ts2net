@@ -65,6 +65,7 @@ def _as_output(full: Graph, output: str) -> Graph:
     )
     graph._n_edges_cached = full.n_edges
     graph._weight_summary_cached = full.weight_summary()
+    graph._n_loops_cached = full.n_loops()
     return graph
 
 
@@ -76,9 +77,12 @@ def _visibility_graph(
     *,
     directed: bool = False,
     t: NDArray[np.float64] | None = None,
+    kind: str = "hvg",
 ) -> Graph:
     """Wrap visibility edges as a graph holding what ``output`` promises."""
-    weights = None if weight_mode is None else edge_weights(x, edges, weight_mode, t)
+    weights = None
+    if weight_mode is not None:
+        weights = edge_weights(x, edges, weight_mode, t, kind)
     full = ArrayGraph(edges, len(x), directed=directed, weights=weights)
     return _as_output(full, output)
 
@@ -562,7 +566,9 @@ class NVG(SklearnBuildMixin):
         )
         if truncated:
             warn_truncated(self.max_edges)
-        self._graph = _visibility_graph(x, edges, self.output, self.weight_mode, t=t)
+        self._graph = _visibility_graph(
+            x, edges, self.output, self.weight_mode, t=t, kind="nvg"
+        )
         self._fitted = True
         return self
 

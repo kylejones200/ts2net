@@ -7,6 +7,7 @@ using Polars, converting to NumPy arrays for use with ts2net core algorithms.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional, Union, Dict, Tuple
 import numpy as np
 
@@ -102,67 +103,33 @@ def load_series_from_parquet_polars(
     # Lazy scan - only reads metadata initially
     df = pl.scan_parquet(path).select(select_cols)
     
-    # Apply timezone if specified (convert string time_col to datetime if needed)
-    # Note: Polars will handle timezone conversion if time_col is already datetime
+    if agg.lower() not in ("mean", "sum", "min", "max", "median", "first", "last"):
+        raise ValueError(f"Unknown agg: {agg}")
+
+    # Times as text are parsed; times without a zone are taken to be in ``tz``.
+    clock = pl.col(time_col)
+    if df.collect_schema()[time_col] == pl.String:
+        df = df.with_columns(clock.str.to_datetime())
+    zone = getattr(df.collect_schema()[time_col], "time_zone", None)
     if tz is not None:
-        # Try to set timezone - will work if column is datetime
-        try:
-            df = df.with_columns(
-                pl.col(time_col).dt.replace_time_zone(tz)
-            )
-        except Exception:
-            # If time_col is string, parse it first
-            df = df.with_columns(
-                pl.col(time_col).str.strptime(pl.Datetime).dt.replace_time_zone(tz)
-            )
-    
-    # Apply time filters with pushdown (efficient)
-    # Convert string timestamps to Python datetime objects for comparison
+        df = df.with_columns(
+            clock.dt.convert_time_zone(tz) if zone else clock.dt.replace_time_zone(tz)
+        )
+        zone = tz
+
     if start is not None:
-        if isinstance(start, str):
-            from datetime import datetime
-            try:
-                # Try ISO format first (handles '2024-01-01 00:00:00' and '2024-01-01T00:00:00')
-                start_parsed = datetime.fromisoformat(start.replace('Z', '+00:00'))
-            except ValueError:
-                # Try common format 'YYYY-MM-DD HH:MM:SS'
-                try:
-                    start_parsed = datetime.strptime(start, "%Y-%m-%d %H:%M:%S")
-                except ValueError:
-                    # Try date only
-                    start_parsed = datetime.strptime(start, "%Y-%m-%d")
-            df = df.filter(pl.col(time_col) >= start_parsed)
-        else:
-            df = df.filter(pl.col(time_col) >= start)
+        df = df.filter(clock >= _bound(start, zone))
     if end is not None:
-        if isinstance(end, str):
-            from datetime import datetime
-            try:
-                # Try ISO format first
-                end_parsed = datetime.fromisoformat(end.replace('Z', '+00:00'))
-            except ValueError:
-                # Try common format 'YYYY-MM-DD HH:MM:SS'
-                try:
-                    end_parsed = datetime.strptime(end, "%Y-%m-%d %H:%M:%S")
-                except ValueError:
-                    # Try date only
-                    end_parsed = datetime.strptime(end, "%Y-%m-%d")
-            df = df.filter(pl.col(time_col) <= end_parsed)
-        else:
-            df = df.filter(pl.col(time_col) <= end)
-    
-    # Map aggregation function name to Polars method
-    agg_map = {
-        'mean': lambda col: col.mean(),
-        'sum': lambda col: col.sum(),
-        'min': lambda col: col.min(),
-        'max': lambda col: col.max(),
-        'median': lambda col: col.median(),
-        'first': lambda col: col.first(),
-        'last': lambda col: col.last(),
-    }
-    agg_func = agg_map.get(agg.lower(), agg_map['mean'])
-    
+        df = df.filter(clock <= _bound(end, zone))
+
+    # A reading that is not a finite number is missing. Dropping the row here
+    # keeps it out of its bucket's aggregate and times level with values.
+    value = pl.col(value_col).cast(pl.Float64, strict=False)
+    df = df.with_columns(value).filter(pl.col(value_col).is_finite())
+
+    def agg_func(col):
+        return getattr(col, agg.lower())()
+
     # Time-based bucketing if freq is specified
     if freq is not None:
         if id_col is not None:
@@ -214,8 +181,8 @@ def load_series_from_parquet_polars(
     # Only materialize what we need - lazy until here
     df_materialized = df.collect()
     
-    # Drop nulls
-    df_materialized = df_materialized.drop_nulls()
+    keys = [time_col] if id_col is None else [id_col, time_col]
+    df_materialized = df_materialized.drop_nulls(keys)
     
     if id_col is None:
         # Single series - return (times, values)
@@ -245,6 +212,18 @@ def load_series_from_parquet_polars(
             values = _clean_numeric_array(values_raw)
             result[id_val_str] = values
         return result
+
+
+def _bound(when, zone: str | None):
+    """``when`` as a time that compares with a column in ``zone``."""
+    if isinstance(when, str):
+        when = datetime.fromisoformat(when.replace("Z", "+00:00"))
+    if zone is None:
+        return when
+    literal = pl.lit(when)
+    if getattr(when, "tzinfo", None) is not None:
+        return literal.dt.convert_time_zone(zone)
+    return literal.cast(pl.Datetime("us")).dt.replace_time_zone(zone)
 
 
 def _clean_numeric_array(arr: np.ndarray) -> np.ndarray:

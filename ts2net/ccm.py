@@ -169,7 +169,10 @@ def cross_map(
     # Sugihara's exponential weights, relative to the closest neighbour.
     closest = nearest[:, [0]]
     with np.errstate(divide="ignore", invalid="ignore"):
-        weights = np.exp(-nearest / np.where(closest > 0, closest, 1.0))
+        # Where the closest neighbour coincides, only those that do count.
+        same = np.where(nearest > 0, np.inf, 0)
+        ratio = np.where(closest > 0, nearest / closest, same)
+        weights = np.exp(-ratio)
     weights = np.where(np.isfinite(weights), weights, 0.0)
     total = weights.sum(axis=1, keepdims=True)
     weights = np.divide(weights, total, out=np.zeros_like(weights), where=total > 0)
@@ -460,9 +463,11 @@ def ccm_test(
             theiler=theiler,
             seed=seed + i,
         )
-        if forward.terminal_skill >= observed.forward.terminal_skill:
+        # Written so that an undefined skill, as for a constant series, counts
+        # against significance and not for it.
+        if not forward.terminal_skill < observed.forward.terminal_skill:
             forward_hits += 1
-        if backward.terminal_skill >= observed.backward.terminal_skill:
+        if not backward.terminal_skill < observed.backward.terminal_skill:
             backward_hits += 1
 
     return CouplingVerdict(

@@ -30,8 +30,8 @@ pub fn corr_perm(x: &Array1<f64>, y: &Array1<f64>, n_perm: usize, seed: u64) -> 
 ///
 /// Returns `(I, z)`. Both are NaN when `x` is empty or the weights sum to zero.
 ///
-/// The z-score divides by a fixed 0.1 rather than the analytic standard
-/// deviation of I, which is long to write out; treat it as indicative only.
+/// `z` uses the mean and variance of I for independent normal values (Cliff &
+/// Ord 1981). The diagonal of `w` should be zero.
 pub fn moran_i(x: &Array1<f64>, w: &Array2<f64>) -> (f64, f64) {
     let n = x.len();
     if n == 0 {
@@ -53,7 +53,16 @@ pub fn moran_i(x: &Array1<f64>, w: &Array2<f64>) -> (f64, f64) {
     }
     let i_stat = (n as f64) / s0 * (num / den.max(1e-12));
     let ei = -1.0 / ((n as f64) - 1.0);
-    let zscore = (i_stat - ei) / 0.1f64.max(1e-9); // keep simple; exact var is long
+    let (mut s1, mut s2) = (0.0, 0.0);
+    for i in 0..n {
+        for j in 0..n {
+            s1 += (w[[i, j]] + w[[j, i]]).powi(2) / 2.0;
+        }
+        s2 += (w.row(i).sum() + w.column(i).sum()).powi(2);
+    }
+    let m = n as f64;
+    let var = (m * m * s1 - m * s2 + 3.0 * s0 * s0) / ((m * m - 1.0) * s0 * s0) - ei * ei;
+    let zscore = if var > 0.0 { (i_stat - ei) / var.sqrt() } else { f64::NAN };
     (i_stat, zscore)
 }
 

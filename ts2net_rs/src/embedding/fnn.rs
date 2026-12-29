@@ -35,11 +35,41 @@ fn nearest_neighbors(points: &Array2<f64>) -> Vec<(f64, usize)> {
         .collect()
 }
 
+/// Separations below this fraction of the standard deviation are rounding error.
+const SAME: f64 = 1e-12;
+
+/// Nearest neighbour of every row in the maximum norm that is farther away than
+/// `same`, as `(distance, index)`. None where every other row coincides.
+fn nearest_distinct(points: &Array2<f64>, same: f64) -> Vec<Option<(f64, usize)>> {
+    let tree = Tree::new(points, Metric::Chebyshev);
+    let others = points.nrows() - 1;
+    (0..points.nrows())
+        .into_par_iter()
+        .map(|i| {
+            let row = points.row(i).to_vec();
+            let mut k = 1;
+            loop {
+                let near = tree.nearest(&row, k, i);
+                if let Some(hit) = near.iter().find(|hit| tree.expand(hit.0) > same) {
+                    return Some((tree.expand(hit.0), hit.1));
+                }
+                if k >= others {
+                    return None;
+                }
+                k = (8 * k).min(others);
+            }
+        })
+        .collect()
+}
+
 /// False-nearest-neighbour fraction for embedding dimensions `1..m_max`.
 ///
-/// A neighbour is false when unfolding into one more dimension separates it by
-/// more than `rtol` relative to its current distance, or by more than `atol` in
-/// absolute terms. Dimensions with fewer than two embedded points score 1.0.
+/// Kennel, Brown & Abarbanel (1992). With `d` the distance to the nearest
+/// neighbour and `a` the separation the next coordinate adds, the neighbour is
+/// false if `a / d > rtol`, or if `sqrt(d^2 + a^2) / s > atol` where `s` is the
+/// standard deviation of the series. Neither depends on the units. A coinciding
+/// neighbour is false if the next coordinate separates it at all. Dimensions
+/// with fewer than two embedded points score 1.0.
 pub fn false_nearest_neighbors(
     v: &Array1<f64>,
     m_max: usize,
@@ -52,6 +82,7 @@ pub fn false_nearest_neighbors(
         return Err("m_max >= 2".to_string());
     }
     require_finite(v)?;
+    let size = v.std(0.0);
     let mut out = Vec::<f64>::with_capacity(m_max - 1);
     for m in 1..m_max {
         // `n - m * tau` underflows once the embedding outruns the series.
@@ -62,80 +93,58 @@ pub fn false_nearest_neighbors(
                 continue;
             }
         };
-        let xm = delay_embed(v, m, tau, l);
-        let xp = delay_embed(v, m + 1, tau, l);
-        let mut fnn = 0.0;
-        let nearest = nearest_neighbors(&xm);
-        for i in 0..l {
-            let best = nearest[i];
-            let j = best.1;
-            let num = (xp[[i, m]] - xp[[j, m]]).abs();
-            if best.0 == 0.0 || num.is_nan() {
-                fnn += 1.0;
-                continue;
-            }
-            if num / best.0 > rtol || num > atol {
-                fnn += 1.0;
+        let nearest = nearest_neighbors(&delay_embed(v, m, tau, l));
+        let mut fnn = 0usize;
+        for (i, &(d, j)) in nearest.iter().enumerate() {
+            let added = (v[i + m * tau] - v[j + m * tau]).abs();
+            if added > (rtol * d).max(SAME * size) || (d * d + added * added).sqrt() > atol * size {
+                fnn += 1;
             }
         }
-        out.push(fnn / (l as f64));
+        out.push(fnn as f64 / l as f64);
     }
     Ok(out)
 }
 
-/// Cao's E1 and E2 statistics for embedding dimensions `1..m_max`.
+/// Cao's E1 and E2 for embedding dimensions `1..m_max`.
 ///
-/// E1 saturates at the minimum sufficient embedding dimension; E2 stays near
-/// 1.0 for stochastic data and departs from it for deterministic data. E1 has
-/// `m_max - 1` entries and E2 has `m_max - 2`. Dimensions with fewer than two
-/// embedded points score NaN.
+/// Cao (1997). `E(m)` is the mean factor by which one more coordinate stretches
+/// the distance to the nearest neighbour, in the maximum norm, and
+/// `E1(m) = E(m + 1) / E(m)`. `E*(m)` is the mean separation that coordinate
+/// adds, and `E2(m) = E*(m + 1) / E*(m)`. E1 levels off near 1 once `m` is
+/// sufficient. E2 is near 1 at every `m` for independent noise and departs from
+/// it at some `m` for a deterministic series. Both are free of units. Each has
+/// `m_max - 1` entries, NaN where the series is too short.
 pub fn cao_e1_e2(v: &Array1<f64>, m_max: usize, tau: usize) -> Result<(Vec<f64>, Vec<f64>), String> {
     let n = v.len();
     if m_max < 2 {
-        // Without this the `m_max - 2` capacity below underflows.
         return Err("m_max >= 2".to_string());
     }
     require_finite(v)?;
-    let mut e1 = Vec::<f64>::with_capacity(m_max - 1);
-    let mut e2 = Vec::<f64>::with_capacity(m_max - 2);
-    for m in 1..m_max {
-        let l = match n.checked_sub(m * tau) {
-            Some(l) if l >= 2 => l,
-            _ => {
-                e1.push(f64::NAN);
-                if m > 1 {
-                    e2.push(f64::NAN);
-                }
-                continue;
+    let same = SAME * v.std(0.0);
+    let means: Vec<(f64, f64)> = (1..=m_max)
+        .map(|m| {
+            let l = match n.checked_sub(m * tau) {
+                Some(l) if l >= 2 => l,
+                _ => return (f64::NAN, f64::NAN),
+            };
+            let (mut stretch, mut gap, mut count) = (0.0, 0.0, 0.0);
+            let nearest = nearest_distinct(&delay_embed(v, m, tau, l), same);
+            for (i, hit) in nearest.iter().enumerate() {
+                let Some((d, j)) = *hit else { continue };
+                let added = (v[i + m * tau] - v[j + m * tau]).abs();
+                stretch += added.max(d) / d;
+                gap += added;
+                count += 1.0;
             }
-        };
-        let xm = delay_embed(v, m, tau, l);
-        let xp = delay_embed(v, m + 1, tau, l);
-        let mut ratios = Vec::<f64>::with_capacity(l);
-        let mut diffs = Vec::<f64>::with_capacity(l);
-        let nearest = nearest_neighbors(&xm);
-        for i in 0..l {
-            let best = nearest[i];
-            let j = best.1;
-            let num: f64 = xp
-                .row(i)
-                .iter()
-                .zip(xp.row(j).iter())
-                .map(|(p, q)| (p - q) * (p - q))
-                .sum::<f64>()
-                .sqrt();
-            let den = best.0.max(1e-12);
-            ratios.push(num / den);
-            if m > 1 {
-                diffs.push((xp[[i, m]] - xp[[j, m]]).abs());
-            }
-        }
-        e1.push(ratios.iter().sum::<f64>() / (ratios.len() as f64));
-        if m > 1 {
-            e2.push(diffs.iter().sum::<f64>() / (diffs.len() as f64));
-        }
-    }
-    Ok((e1, e2))
+            // 0 / 0 is NaN, the right answer if every state coincides.
+            (stretch / count, gap / count)
+        })
+        .collect();
+    Ok(means
+        .windows(2)
+        .map(|w| (w[1].0 / w[0].0, w[1].1 / w[0].1))
+        .unzip())
 }
 
 #[cfg(test)]
@@ -162,7 +171,7 @@ mod tests {
         assert_eq!(fnn.len(), 4);
         let (e1, e2) = cao_e1_e2(&v, 5, 3).unwrap();
         assert_eq!(e1.len(), 4);
-        assert_eq!(e2.len(), 3);
+        assert_eq!(e2.len(), 4);
     }
 
     #[test]
@@ -190,5 +199,27 @@ mod tests {
         let (e1, e2) = cao_e1_e2(&v, 4, 10).unwrap();
         assert!(e1.iter().all(|x| x.is_nan()));
         assert!(e2.iter().all(|x| x.is_nan()));
+    }
+
+    #[test]
+    fn neither_criterion_depends_on_units() {
+        let v = Array1::from_iter((0..400).map(|i| {
+            let t = i as f64;
+            (t * 0.3).sin() + 0.4 * (t * 0.71).cos()
+        }));
+        let scaled = v.mapv(|x| 1024.0 * x);
+        assert_eq!(
+            false_nearest_neighbors(&v, 5, 3, 10.0, 2.0).unwrap(),
+            false_nearest_neighbors(&scaled, 5, 3, 10.0, 2.0).unwrap()
+        );
+        assert_eq!(cao_e1_e2(&v, 5, 3).unwrap(), cao_e1_e2(&scaled, 5, 3).unwrap());
+    }
+
+    #[test]
+    fn coinciding_states_are_true_neighbours_if_they_stay_together() {
+        let v = Array1::from_iter((0..60).map(|i| [0.0, 1.0, 3.0, 1.0][i % 4]));
+        let fnn = false_nearest_neighbors(&v, 4, 1, 10.0, 2.0).unwrap();
+        assert!(fnn[0] > 0.0);
+        assert_eq!(fnn[1..], [0.0, 0.0]);
     }
 }

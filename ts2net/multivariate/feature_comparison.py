@@ -23,6 +23,8 @@ from ..core.transition import TransitionNetwork
 
 def _extract_graph_stats(G: Union[nx.Graph, csr_matrix]) -> Dict[str, float]:
     """Extract statistics from graph (NetworkX or sparse matrix)."""
+    if not isinstance(G, nx.Graph):
+        G = nx.from_scipy_sparse_array(csr_matrix(G))
     if isinstance(G, nx.Graph):
         n_nodes = G.number_of_nodes()
         n_edges = G.number_of_edges()
@@ -36,14 +38,6 @@ def _extract_graph_stats(G: Union[nx.Graph, csr_matrix]) -> Dict[str, float]:
             "min_degree": float(np.min(degrees)) if len(degrees) > 0 else 0.0,
             "max_degree": float(np.max(degrees)) if len(degrees) > 0 else 0.0,
         }
-    n_nodes = G.shape[0]
-    n_edges = G.nnz // 2
-    density = n_edges / (n_nodes * (n_nodes - 1)) if n_nodes > 1 else 0.0
-    return {
-        "n_nodes": n_nodes,
-        "n_edges": n_edges,
-        "density": density,
-    }
 
 
 def _build_network_stats(method: str, x: NDArray[np.float64], **kwargs) -> Dict[str, float]:
@@ -194,7 +188,10 @@ def compare_network_features(
         - "max": Maximum value
         - "range": Range (max - min)
         - "cv": Coefficient of variation (std / mean)
-        - "similarity_matrix": Correlation matrix of features (if multiple metrics)
+        - "similarity_matrix": Correlation between series of their features
+
+        Each feature is standardized over the series before the similarity, so that
+        none dominates by its units, and constant ones are left out.
     
     Examples
     --------
@@ -242,7 +239,11 @@ def compare_network_features(
             }
     
     if len(numeric_cols) > 1:
-        similarity = features_df[numeric_cols].T.corr()
+        table = features_df[numeric_cols]
+        spread = table.std()
+        varying = spread[spread > 1e-12 * (1 + table.abs().max())].index
+        scaled = (table[varying] - table[varying].mean()) / spread[varying]
+        similarity = scaled.T.corr()
         comparison["similarity_matrix"] = similarity.to_dict()
     
     return comparison
@@ -263,7 +264,7 @@ def cluster_series_by_features(
     features_df : pandas.DataFrame
         DataFrame from `compute_network_features()` with network features
     n_clusters : int, optional
-        Number of clusters (if None, uses elbow method)
+        Number of clusters (if None, the rule of thumb ``sqrt(n / 2)``, at least 2)
     method : str, default "kmeans"
         Clustering method: "kmeans" or "hierarchical"
     
@@ -282,10 +283,8 @@ def cluster_series_by_features(
     from sklearn.cluster import KMeans, AgglomerativeClustering
     
     numeric_cols = features_df.select_dtypes(include=[np.number]).columns
-    X = features_df[numeric_cols].fillna(0).values
-    
-    scaler = StandardScaler()
-    X_scaled = scaler.fit_transform(X)
+    values = features_df[numeric_cols].fillna(0).values
+    scaled = StandardScaler().fit_transform(values)
     
     n_clusters = n_clusters or max(2, int(np.sqrt(len(features_df) / 2)))
     
@@ -298,6 +297,6 @@ def cluster_series_by_features(
         raise ValueError(f"Unknown method: {method}")
     
     clusterer = clusterers[method]()
-    labels = clusterer.fit_predict(X_scaled)
+    labels = clusterer.fit_predict(scaled)
     
     return {name: int(label) for name, label in zip(features_df.index, labels)}

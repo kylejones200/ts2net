@@ -25,7 +25,8 @@ def node_roles(
     G : networkx.Graph
         Graph snapshot.
     hub_quantile : float, default 0.9
-        Degree quantile above which a node is a hub.
+        Degree quantile from which a node is a hub, if its degree is also above
+        the median. A graph whose nodes all have the same degree has none.
     isolate_max_degree : int, default 0
         Maximum degree for isolate classification.
 
@@ -54,7 +55,7 @@ def node_roles(
         d = degrees.get(node, 0)
         if d <= isolate_max_degree:
             roles[node] = "isolate"
-        elif d >= hub_threshold and hub_threshold > 0:
+        elif d >= hub_threshold and d > np.median(deg_vals):
             roles[node] = "hub"
         elif btw.get(node, 0.0) >= bridge_threshold and bridge_threshold > 0:
             roles[node] = "bridge"
@@ -76,11 +77,11 @@ def node_role_evolution(
         Node id -> list of roles (one per window; ``None`` if absent).
     """
     trajectories: dict[int, list[NodeRole | None]] = {}
-    for G in graphs:
+    for window, G in enumerate(graphs):
         roles = node_roles(G, **role_kwargs)
         all_nodes = set(trajectories) | set(G.nodes())
         for node in all_nodes:
             if node not in trajectories:
-                trajectories[node] = []
+                trajectories[node] = [None] * window
             trajectories[node].append(roles.get(node))
     return trajectories

@@ -9,16 +9,18 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.base import TransformerMixin
 from sklearn.utils.validation import check_array, check_is_fitted
 
 from ts2net.api_windows import WINDOW_FEATURES, build_windows, window_features
+
+from .feature_extractor import BuilderOptions
 
 _AGG_FUNCS = ("mean", "std", "min", "max")
 _BASE_STATS = ("n_nodes", "n_edges", "avg_degree", "std_degree")
 
 
-class RollingNetworkFeatureExtractor(BaseEstimator, TransformerMixin):
+class RollingNetworkFeatureExtractor(TransformerMixin, BuilderOptions):
     """
     Extract network features from rolling windows, aggregated per series.
 
@@ -69,7 +71,7 @@ class RollingNetworkFeatureExtractor(BaseEstimator, TransformerMixin):
         self.method = method
         self.window = window
         self.step = step
-        self.aggregates = tuple(aggregates)
+        self.aggregates = aggregates
         self.features = features
         self.prefix = prefix
         self.builder_kwargs = builder_kwargs

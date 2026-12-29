@@ -4,6 +4,7 @@ Streaming and chunked processing for large time series.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Iterator
 from dataclasses import fields
 from pathlib import Path
@@ -279,11 +280,16 @@ def build_windows_streaming(
                 yield i, start_idx, aggregate_stats(stats, aggregate)
             else:
                 yield i, start_idx, stats
-        except Exception:
+        except Exception as err:
+            _warn_failed(i, err)
             if aggregate:
                 yield i, start_idx, float("nan")
             else:
                 yield i, start_idx, _empty_stats()
+
+
+def _warn_failed(index: int, err: Exception) -> None:
+    warnings.warn(f"window {index} failed: {err}", RuntimeWarning, stacklevel=3)
 
 
 def _empty_stats() -> dict[str, float]:
@@ -576,5 +582,6 @@ def stream_chunk_stats(
             continue
         try:
             yield chunk_i, _stats_for_window(chunk, method_key, config)
-        except Exception:
+        except Exception as err:
+            _warn_failed(chunk_i, err)
             yield chunk_i, _empty_stats()

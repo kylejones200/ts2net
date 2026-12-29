@@ -44,6 +44,8 @@ def knn_weights(coords: np.ndarray, k: int) -> np.ndarray:
         Weights matrix of shape (n, n)
     """
     n = coords.shape[0]
+    if not 1 <= k < n:
+        raise ValueError(f"k must be in range [1, {n - 1}], got {k}")
     W = np.zeros((n, n))
     
     # Compute pairwise distances

@@ -113,6 +113,8 @@ def _network(
     graph.add_nodes_from(range(len(dist)))
     rows, cols = np.nonzero(linked if directed else np.triu(linked))
     if weighted:
+        # Read by detect_communities, for which a weight is a tie and not a gap
+        graph.graph["weight"] = "distance"
         graph.add_weighted_edges_from(
             zip(rows.tolist(), cols.tolist(), dist[rows, cols].tolist(), strict=True)
         )

@@ -149,6 +149,12 @@ class Graph:
             self._out_degrees = out_degrees
         return self._out_degrees
     
+    def n_loops(self) -> int:
+        """Number of edges from a node to itself."""
+        if not hasattr(self, "_n_loops_cached"):
+            self._n_loops_cached = sum(1 for edge in self.edges if edge[0] == edge[1])
+        return self._n_loops_cached
+
     def weight_summary(self) -> dict:
         """Spread of the finite edge weights, empty if there are none."""
         if not self.weighted:
@@ -168,6 +174,14 @@ class Graph:
         if len(finite) < len(weights):
             found["inf_weight_count"] = len(weights) - len(finite)
         return found
+
+    def _require_edges(self) -> None:
+        """Refuse to pass off a graph that kept only its counts as an empty one."""
+        if len(self.edges) == 0 and self.n_edges > 0:
+            raise ValueError(
+                f"This graph kept only counts of its {self.n_edges} edges. "
+                "Build it with output='edges'"
+            )
 
     def adjacency_matrix(
         self, format: str = "sparse"
@@ -191,7 +205,8 @@ class Graph:
             If format="dense" and n_nodes > 50_000 (safety guardrail)
         """
         from scipy import sparse as sp
-        
+
+        self._require_edges()
         # Safety guardrail: refuse dense for large graphs
         if format == "dense" and self.n_nodes > 50_000:
             raise ValueError(
@@ -250,6 +265,7 @@ class Graph:
         weight : array (n_edges,) or None
             Edge weights (if weighted), None otherwise
         """
+        self._require_edges()
         if len(self.edges) == 0:
             return (np.array([], dtype=np.int64), 
                     np.array([], dtype=np.int64), 
@@ -303,6 +319,7 @@ class Graph:
         ValueError
             If n_nodes > 200_000 and force=False
         """
+        self._require_edges()
         # Safety guardrail for large graphs
         if not force and self.n_nodes > 200_000:
             raise ValueError(
@@ -392,7 +409,8 @@ class Graph:
         Returns
         -------
         stats : dict
-            Dictionary with n_nodes, n_edges, avg_degree, std_degree, density,
+            Dictionary with n_nodes, n_edges, avg_degree, std_degree, density
+            (of links between different nodes, so at most 1),
             and optionally triangles. For directed graphs, includes in/out degree
             statistics and irreversibility_score.
         """
@@ -408,7 +426,9 @@ class Graph:
             'std_degree': float(np.std(degrees)) if len(degrees) > 1 else 0.0,
             'min_degree': int(np.min(degrees)) if len(degrees) > 0 else 0,
             'max_degree': int(np.max(degrees)) if len(degrees) > 0 else 0,
-            'density': self.n_edges / max_edges if max_edges > 0 else 0.0,
+            'density': (
+                (self.n_edges - self.n_loops()) / max_edges if max_edges > 0 else 0.0
+            ),
         }
         
         # For directed graphs, add in/out degree statistics and irreversibility
@@ -446,26 +466,24 @@ class Graph:
         if len(self.edges) == 0:
             return 0
         
-        # Build neighbor sets (sparse representation)
+        # A triangle is three nodes linked to each other, whatever the directions.
         neighbors = {i: set() for i in range(self.n_nodes)}
         for edge in self.edges:
             i, j = edge[0], edge[1]
-            neighbors[i].add(j)
-            if not self.directed:
+            if i != j:
+                neighbors[i].add(j)
                 neighbors[j].add(i)
-        
-        # Count triangles
-        triangles = 0
-        for i in range(self.n_nodes):
-            for j in neighbors[i]:
-                if j > i:  # Avoid double counting
-                    # Count common neighbors
-                    common = neighbors[i] & neighbors[j]
-                    triangles += len(common)
-        
-        # Each triangle counted 3 times (once per edge)
-        return triangles // 3 if not self.directed else triangles
-    
+        # Each triangle turns up once for each of its three edges.
+        return (
+            sum(
+                len(neighbors[i] & neighbors[j])
+                for i in neighbors
+                for j in neighbors[i]
+                if j > i
+            )
+            // 3
+        )
+
     def __repr__(self) -> str:
         return f"Graph(n_nodes={self.n_nodes}, n_edges={self.n_edges}, directed={self.directed})"
 

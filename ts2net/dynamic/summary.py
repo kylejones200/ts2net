@@ -11,6 +11,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..graphs.dynamic import RollingGraphSequence
+from .anomaly import anomaly_threshold
 
 
 @dataclass
@@ -38,8 +39,22 @@ class DynamicAnalysisResult:
         """Markdown dynamic analysis report."""
         return format_dynamic_report(self, markdown=True)
 
-    def anomalous_windows(self, threshold: float = 2.0) -> NDArray[np.int64]:
-        """Window indices with anomaly score above threshold."""
+    def anomalous_windows(self, threshold: float | None = None) -> NDArray[np.int64]:
+        """
+        Window indices with an anomaly score above ``threshold``.
+
+        The default allows for the number of windows and metrics, see
+        :func:`ts2net.dynamic.anomaly.anomaly_threshold`. In white noise it flagged
+        any window in 5% to 11% of series for visibility graphs. For transition
+        networks the rate was 23% to 47%, because a window that lacks one pattern
+        stands out among windows that nearly all have every one.
+        """
+        if threshold is None:
+            rows = self.sequence.stats
+            names = rows[0] if rows else ()
+            columns = {tuple(row.get(name) for row in rows) for name in names}
+            varying = sum(len(set(column)) > 1 for column in columns)
+            threshold = anomaly_threshold(len(self.anomalies), varying)
         return np.where(self.anomalies >= threshold)[0].astype(np.int64)
 
 
@@ -87,9 +102,9 @@ def format_dynamic_report(
 
     anom = result.anomalous_windows()
     if len(anom):
-        lines.append(f"{h}Anomalous windows (score ≥ 2.0): {anom.tolist()}")
+        lines.append(f"{h}Anomalous windows: {anom.tolist()}")
     else:
-        lines.append(f"{h}Anomalous windows: none above default threshold")
+        lines.append(f"{h}Anomalous windows: none beyond chance")
     lines.append("")
 
     pers = result.persistence
@@ -108,8 +123,8 @@ def format_dynamic_report(
             f"range=[{int(np.min(n_comm))}, {int(np.max(n_comm))}]"
         )
         stab = result.communities.get("stability", np.array([]))
-        if len(stab):
-            mean_stab = float(np.mean(stab))
+        if np.isfinite(stab).any():
+            mean_stab = float(np.nanmean(stab))
             lines.append(f"{bullet}Mean community stability: {mean_stab:.2f}")
         lines.append("")
 

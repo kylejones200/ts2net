@@ -22,13 +22,10 @@ from ts2net.dynamic import DynamicWorkflowSpec, run_dynamic_analysis
 
 def main():
     rng = np.random.default_rng(7)
-    n = 600
-    t = np.arange(n)
-
-    # Three regimes: low variance, high variance spike, return to baseline
-    x = 0.2 * np.sin(2 * np.pi * t / 48) + 0.05 * rng.standard_normal(n)
-    x[200:350] = x[200:350] + 1.5 * rng.standard_normal(150)
-    x[450:520] += 4.0 * np.sin(2 * np.pi * t[450:520] / 6)
+    # Noise that turns into a random walk. Visibility ignores scale, so
+    # the change it can see is in structure and not in level or variance.
+    x = rng.standard_normal(1200)
+    x[600:] = np.cumsum(x[600:])
 
     print("=" * 60)
     print("Dynamic network analysis")
@@ -36,18 +33,17 @@ def main():
 
     spec = DynamicWorkflowSpec(
         method="hvg",
-        window=48,
-        step=12,
-        regime_metric="avg_degree",
-        regime_threshold=2.0,
+        window=50,
+        step=25,
+        regime_metric="std_degree",
+        regime_method="cusum",
     )
     result = run_dynamic_analysis(x, spec)
 
     print(result.summary())
 
     print()
-    anomalous = result.anomalous_windows(threshold=1.5).tolist()[:10]
-    print("Top anomalous windows:", anomalous)
+    print("Anomalous windows:", result.anomalous_windows().tolist())
 
     pers = sorted(result.persistence.items(), key=lambda kv: -kv[1])[:5]
     if pers:

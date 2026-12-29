@@ -15,7 +15,7 @@ from numpy.typing import NDArray
 from scipy import stats
 
 from .._validation import validate_positive_int
-from ..multivariate.builders import net_enn, net_knn, net_weighted
+from ..multivariate.builders import net_knn
 from ..stats.stats import partial_corr
 
 CorrelationMethod = Literal["pearson", "spearman", "kendall", "dcor"]
@@ -100,6 +100,36 @@ def _correlation_to_distance(C: NDArray[np.float64]) -> NDArray[np.float64]:
     return D
 
 
+def _sparsify(
+    corr: NDArray[np.float64],
+    dist: NDArray[np.float64],
+    rule: str,
+    k: int,
+    threshold: float,
+    epsilon: float,
+    weighted: bool,
+) -> nx.Graph:
+    """Keep the links that ``rule`` asks for, weighted by absolute correlation."""
+    n = len(corr)
+    if rule == "knn":
+        graph, _ = net_knn(dist, k=validate_positive_int("k", k), weighted=False)
+    elif rule in ("epsilon", "threshold", "complete"):
+        if rule == "epsilon":
+            linked = dist < epsilon
+        elif rule == "threshold":
+            linked = np.abs(corr) >= threshold
+        else:
+            linked = np.ones((n, n), dtype=bool)
+        graph = nx.empty_graph(n)
+        graph.add_edges_from(np.argwhere(np.triu(linked, k=1)).tolist())
+    else:
+        raise ValueError(f"Unknown rule: {rule}")
+    if weighted:
+        for u, v, data in graph.edges(data=True):
+            data["weight"] = float(abs(corr[u, v]))
+    return graph
+
+
 def correlation_network(
     X: NDArray[np.float64],
     method: CorrelationMethod = "pearson",
@@ -137,25 +167,7 @@ def correlation_network(
     """
     C = correlation_matrix(X, method=method)
     D = _correlation_to_distance(C)
-
-    if rule == "knn":
-        G, _ = net_knn(D, k=validate_positive_int("k", k), weighted=weighted)
-    elif rule == "epsilon":
-        G, _ = net_enn(D, eps=epsilon, weighted=weighted)
-    elif rule == "threshold":
-        mask = np.abs(C) >= threshold
-        np.fill_diagonal(mask, False)
-        D_thr = np.where(mask, D, 0.0)
-        G, _ = net_weighted(D_thr, directed=False)
-    elif rule == "complete":
-        G, _ = net_weighted(D, directed=False)
-    else:
-        raise ValueError(f"Unknown rule: {rule}")
-
-    if weighted:
-        for u, v in G.edges():
-            G[u][v]["weight"] = float(abs(C[u, v]))
-
+    G = _sparsify(C, D, rule, k, threshold, epsilon, weighted)
     return G, C, D
 
 
@@ -277,23 +289,5 @@ def partial_correlation_network(
     """
     P = partial_correlation_matrix(X)
     D = _correlation_to_distance(P)
-
-    if rule == "knn":
-        G, _ = net_knn(D, k=validate_positive_int("k", k), weighted=weighted)
-    elif rule == "epsilon":
-        G, _ = net_enn(D, eps=epsilon, weighted=weighted)
-    elif rule == "threshold":
-        mask = np.abs(P) >= threshold
-        np.fill_diagonal(mask, False)
-        D_thr = np.where(mask, D, 0.0)
-        G, _ = net_weighted(D_thr, directed=False)
-    elif rule == "complete":
-        G, _ = net_weighted(D, directed=False)
-    else:
-        raise ValueError(f"Unknown rule: {rule}")
-
-    if weighted:
-        for u, v in G.edges():
-            G[u][v]["weight"] = float(abs(P[u, v]))
-
+    G = _sparsify(P, D, rule, k, threshold, epsilon, weighted)
     return G, P, D

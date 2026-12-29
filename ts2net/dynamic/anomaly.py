@@ -6,14 +6,35 @@ from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.stats import norm
+from scipy.stats import t as t_dist
+
+#: Chance that a stationary sequence has any window flagged, by default.
+FALSE_ALARM = 0.05
 
 
-def _zscore(x: NDArray[np.float64]) -> NDArray[np.float64]:
-    mu = np.mean(x)
-    sigma = np.std(x)
-    if sigma < 1e-12:
-        return np.zeros_like(x)
-    return (x - mu) / sigma
+def _surprise(x: NDArray[np.float64]) -> NDArray[np.float64]:
+    """
+    How far each value lies from the rest, as a standard normal deviate.
+
+    Each value is compared with the mean and spread of the others, since one
+    extreme value among few would otherwise hide in the spread it causes. The
+    t statistic with ``n - 2`` degrees of freedom becomes the normal deviate of
+    the same probability, so a score means the same at any length.
+    """
+    n = len(x)
+    centered = x - np.mean(x)
+    total = float(np.sum(centered**2))
+    if n < 4 or total <= (1e-12 * (1 + np.abs(x).max())) ** 2 * n:
+        return np.zeros(n)
+    rest = np.maximum(total - centered**2 * n / (n - 1), 1e-12 * total) / (n - 2)
+    t = np.abs(centered) / np.sqrt(rest * (n - 1) / n)
+    return norm.isf(np.maximum(t_dist.sf(t, n - 2), 1e-300))
+
+
+def anomaly_threshold(n_windows: int, n_metrics: int = 1) -> float:
+    """Score that noise passes anywhere in the sequence about 5% of the time."""
+    return float(norm.isf(FALSE_ALARM / (2 * max(1, n_windows * n_metrics))))
 
 
 def window_anomaly_scores(
@@ -23,7 +44,9 @@ def window_anomaly_scores(
     """
     Per-window anomaly score from graph summary statistics.
 
-    Uses the maximum absolute z-score across selected metrics at each window.
+    The largest over the metrics of how far a window lies from all others, in
+    standard deviations of a normal variable. Compare it with
+    :func:`anomaly_threshold`, not with 2.
 
     Parameters
     ----------
@@ -52,7 +75,7 @@ def window_anomaly_scores(
     z_cols = []
     for key in metrics:
         arr = np.asarray(stats[key], dtype=np.float64)
-        z_cols.append(np.abs(_zscore(arr)))
+        z_cols.append(_surprise(arr))
     return np.max(np.vstack(z_cols), axis=0)
 
 
@@ -64,15 +87,16 @@ def edge_transition_anomalies(
     """
     Anomaly scores for graph transitions (length ``n_windows - 1``).
 
-    Combines z-scored edge births, deaths, and optional Jaccard drop.
+    Combines edge births, deaths and the optional Jaccard drop, scored as in
+    :func:`window_anomaly_scores`.
     """
     births = np.asarray(births, dtype=np.float64)
     deaths = np.asarray(deaths, dtype=np.float64)
     if len(births) == 0:
         return np.array([], dtype=np.float64)
 
-    parts = [np.abs(_zscore(births)), np.abs(_zscore(deaths))]
+    parts = [_surprise(births), _surprise(deaths)]
     if jaccard is not None:
         jaccard = np.asarray(jaccard, dtype=np.float64)
-        parts.append(np.abs(_zscore(1.0 - jaccard)))
+        parts.append(_surprise(1.0 - jaccard))
     return np.max(np.vstack(parts), axis=0)

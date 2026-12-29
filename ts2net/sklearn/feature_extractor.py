@@ -32,7 +32,29 @@ _DEFAULT_STATS = [
 ]
 
 
-class NetworkFeatureExtractor(BaseEstimator, TransformerMixin):
+class BuilderOptions(BaseEstimator):
+    """
+    Makes the ``**builder_kwargs`` of an estimator into parameters of its own.
+
+    scikit-learn reads parameters from the signature, where they do not appear.
+    Without this ``clone``, and so every cross-validation and grid search, would
+    drop them and run with the defaults.
+    """
+
+    def get_params(self, deep: bool = True) -> dict[str, Any]:
+        """Parameters, builder options included."""
+        return super().get_params(deep) | self.builder_kwargs
+
+    def set_params(self, **params: Any) -> BuilderOptions:
+        """Set parameters. Names not in the signature are builder options."""
+        own = set(self._get_param_names())
+        super().set_params(**{k: v for k, v in params.items() if k in own})
+        options = {k: v for k, v in params.items() if k not in own}
+        self.builder_kwargs = {**self.builder_kwargs, **options}
+        return self
+
+
+class NetworkFeatureExtractor(TransformerMixin, BuilderOptions):
     """
     Extract network summary features from time series for sklearn pipelines.
 

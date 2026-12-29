@@ -29,20 +29,48 @@ def _community_labels_from_sets(comms) -> Dict:
     return {u: cid for cid, C in enumerate(comms) for u in C}
 
 
+def _leiden_sets(
+    graph: nx.Graph, weight: str | None, resolution: float, seed: int | None
+) -> list[set]:
+    if ig is None or la is None:
+        raise ImportError("The leiden method needs python-igraph and leidenalg")
+    converted, mapping = _nx_to_igraph(graph)
+    if weight is not None:
+        converted.es["w"] = [d.get(weight, 1.0) for _, _, d in graph.edges(data=True)]
+    part = la.find_partition(
+        converted,
+        la.RBConfigurationVertexPartition,
+        weights="w" if weight is not None else None,
+        resolution_parameter=resolution,
+        seed=seed,
+    )
+    nodes = list(mapping)
+    return [{nodes[i] for i in members} for members in part]
+
+
 def detect_communities(
     G: nx.Graph,
     method: Literal["louvain", "leiden", "label_propagation", "greedy"] = "louvain",
     weight: Optional[str] = "weight",
     seed: Optional[int] = 3363,
 ) -> Dict:
+    """
+    Community of each node.
+
+    A weight is read as the strength of a tie. Networks from
+    :func:`ts2net.multivariate.net_knn` and its relatives carry distances instead,
+    and say so, in which case ``exp(-distance / mean distance)`` is used.
+    """
     H = G.to_undirected()
-    
+    if weight is not None and G.graph.get("weight") == "distance":
+        gaps = nx.get_edge_attributes(H, weight)
+        scale = float(np.mean(list(gaps.values()))) if gaps else 0.0
+        ties = {e: np.exp(-gap / scale) if scale else 1.0 for e, gap in gaps.items()}
+        nx.set_edge_attributes(H, ties, weight)
+
     def _louvain():
-        try:
-            import community as community_louvain
-        except Exception:
-            raise RuntimeError("Install python-louvain.")
-        return community_louvain.best_partition(H, weight=weight, random_state=seed)
+        comms = nx.algorithms.community.louvain_communities(H, weight=weight, seed=seed)
+        return _community_labels_from_sets(comms)
     
     def _label_propagation():
         comms = nx.algorithms.community.asyn_lpa_communities(H, weight=weight, seed=seed)
@@ -53,19 +81,8 @@ def detect_communities(
         return _community_labels_from_sets(comms)
     
     def _leiden():
-        if ig is None or la is None:
-            raise RuntimeError("Install python-igraph and leidenalg.")
-        Gi, mapping = _nx_to_igraph(H)
-        w = None
-        if weight is not None:
-            w = [H[u][v].get(weight, 1.0) for u, v in H.edges()]
-            Gi.es["w"] = w
-        part = la.find_partition(
-            Gi, la.RBConfigurationVertexPartition, weights="w" if w else None, seed=seed
-        )
-        inv = {i: n for n, i in mapping.items()}
-        return {inv[i]: cid for cid, C in enumerate(part) for i in C}
-    
+        return _community_labels_from_sets(_leiden_sets(H, weight, 1.0, seed))
+
     method_handlers = {
         "louvain": _louvain,
         "label_propagation": _label_propagation,
@@ -93,10 +110,12 @@ def _role_features_basic(G: nx.Graph) -> tuple[list, np.ndarray]:
     number, betweenness, closeness.
     """
     H = G.to_undirected()
+    # PageRank reads a weight as a tie, which a distance is not.
+    tie = None if G.graph.get("weight") == "distance" else "weight"
     nodes = list(H.nodes())
     deg = np.array([H.degree(n) for n in nodes], float)
     cc = np.array(list(nx.clustering(H).values()), float)
-    pr = np.array(list(nx.pagerank(H).values()), float)
+    pr = np.array(list(nx.pagerank(H, weight=tie).values()), float)
     try:
         ev = nx.eigenvector_centrality_numpy(H)
         ev = np.array([ev[n] for n in nodes], float)

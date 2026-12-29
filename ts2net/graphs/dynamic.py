@@ -6,6 +6,7 @@ Builds graph sequences over time and tracks edge birth, death, and persistence.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -97,7 +98,7 @@ def edge_persistence(
     undirected: bool = True,
 ) -> dict[tuple[int, int], float]:
     """
-    Fraction of windows each edge appears in.
+    Fraction of windows each edge appears in, of those with both of its nodes.
 
     Returns
     -------
@@ -107,18 +108,27 @@ def edge_persistence(
     if not graphs:
         return {}
 
-    n = len(graphs)
-    counts: dict[tuple[int, int], int] = {}
-    for G in graphs:
-        for edge in _edge_set(G, undirected=undirected):
-            counts[edge] = counts.get(edge, 0) + 1
-    return {edge: count / n for edge, count in counts.items()}
+    counts: Counter = Counter()
+    windows: dict[int, set[int]] = {}
+    for i, graph in enumerate(graphs):
+        counts.update(_edge_set(graph, undirected=undirected))
+        for node in graph:
+            windows.setdefault(node, set()).add(i)
+    return {
+        (u, v): count / len(windows[u] & windows[v]) for (u, v), count in counts.items()
+    }
 
 
 @dataclass
 class RollingGraphSequence:
     """
     Graph sequence built from sliding windows over one time series.
+
+    A node keeps its name from window to window. It is the index of a sample in
+    the series, or for ``transition`` a state such as the pattern ``(0, 1, 2)``.
+    Visibility between two samples depends on nothing outside them, so visibility
+    edges only come and go with their samples. Recurrence and transition edges can
+    change while both nodes stay.
 
     Parameters
     ----------
@@ -127,7 +137,8 @@ class RollingGraphSequence:
     window, step : int
         Sliding window width and step.
     output : str
-        Builder output mode (``stats``, ``degrees``, ``edges``).
+        Builder output mode (``stats``, ``degrees``, ``edges``). Edges are always kept
+        when NetworkX graphs are asked for.
     builder_kwargs : dict
         Extra arguments for the network builder.
     """
@@ -169,21 +180,36 @@ class RollingGraphSequence:
         starts = list(range(0, len(x) - window + 1, step))
         seq.window_starts = np.asarray(starts, dtype=np.int64)
 
+        # A NetworkX graph needs its edges, whatever is asked of the builder.
+        kept = "edges" if as_networkx else output
         for w in windows:
-            builder = build_network(w, method, output=output, **builder_kwargs)
+            builder = build_network(w, method, output=kept, **builder_kwargs)
             seq.stats.append(builder.stats())
             if as_networkx:
-                seq.graphs_nx.append(builder.as_networkx(force=True))
+                first = len(seq.graphs_nx) * step
+                names = (
+                    builder.states
+                    if method == "transition"
+                    else range(first, first + builder.n_nodes)
+                )
+                graph = builder.as_networkx(force=True)
+                seq.graphs_nx.append(
+                    nx.relabel_nodes(graph, dict(enumerate(names)), copy=True)
+                )
 
         return seq
 
+    @property
+    def _undirected(self) -> bool:
+        return not any(graph.is_directed() for graph in self.graphs_nx)
+
     def churn(self) -> dict[str, NDArray[np.float64]]:
         """Edge churn between consecutive graphs."""
-        return graph_churn(self.graphs_nx)
+        return graph_churn(self.graphs_nx, undirected=self._undirected)
 
     def persistence(self) -> dict[tuple[int, int], float]:
         """Edge persistence across all windows."""
-        return edge_persistence(self.graphs_nx)
+        return edge_persistence(self.graphs_nx, undirected=self._undirected)
 
     def stat_series(self, key: str) -> NDArray[np.float64]:
         """Extract one summary statistic across windows."""

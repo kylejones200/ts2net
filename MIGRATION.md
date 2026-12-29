@@ -71,6 +71,14 @@ Recompute anything stored from these. The [changelog](CHANGELOG.md) says why.
 | `tsdist_es`, `tssim_event_sync`, `tsdist_vr`, soft-DTW | Recompute |
 | Motif counts | Recompute, keys are now independent of node order |
 | HVG or NVG on repeated or decimal values | Recompute |
+| `run_dynamic_analysis`, `RollingGraphSequence` | Recompute. Edges were missing by default, and break and anomaly thresholds are now calibrated |
+| `false_nearest_neighbors`, `cao_e1_e2` | Recompute, both depended on units |
+| `cross_recurrence_network` with a target density | Recompute, 5% gave 95% |
+| Moran's I z-scores, `min_clearance` on NVG, `compare_network_features` | Recompute |
+| Communities of networks built from distances | Recompute, distances were read as tie strengths |
+| Cross-validated scikit-learn pipelines with builder options | Refit, the options were dropped |
+| `as_networkx()` on a graph built with `output="stats"` | Build with `output="edges"`, it now raises where it gave an empty graph |
+| `iAAFT`, `motif_zscores`, `link_significance_from_D` | `iaaft`, `motif_zscore`, `corr_sig` with `fdr_bh` |
 
 ### Breaking changes (v0.9 → v1.0)
 

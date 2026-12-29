@@ -100,6 +100,47 @@ See `docs/methods/causal_discovery.rst` for measured error rates and
   timestamps**, without a warning. Any increasing times now work. The last
   samples of an evenly spaced record were also differentiated from the wrong
   neighbours. Fits agree with PySINDy to 1e-10 on three known systems.
+- **Rolling graphs had no edges.** `RollingGraphSequence.from_series` and
+  `run_dynamic_analysis` built statistics only by default, so churn, persistence,
+  communities and node roles described empty graphs. Nodes also changed name from
+  window to window. They now keep the index of their sample, or their state.
+- **Regime and anomaly thresholds ignored how much was searched.** In noise a break
+  was reported in 48% (`zscore`) and 69% (`cusum`) of series of 60 windows, and
+  anomalous windows in all of them. The defaults now aim at 5%. `cusum` allows for
+  autocorrelation and finds several breaks. `regime_threshold` defaults to `None`.
+- **Community stability compared community numbers**, which mean nothing across
+  windows, and was 0 for identical groupings. It is now the Jaccard index of node
+  pairs. A graph whose nodes all have equal degree no longer consists of hubs.
+- **`false_nearest_neighbors` and `cao_e1_e2` depended on the units of the series.**
+  Both now give the same answer at any scale and follow Kennel et al. (1992) and
+  Cao (1997). The Henon map needs 2 dimensions and Lorenz 3. `reconstruct()` also
+  flags autocorrelated noise that passes the neighbour test as stochastic.
+- **`corr_sig`, `ccf_sig`, `fisher_z_ci` and `partial_corr_sig` could not run.** They
+  now do, and allow for autocorrelation and for the number of lags searched.
+  Unrelated AR(1) series with coefficient 0.9 pass at 5% to 7%, against 54% if the
+  samples are taken as independent.
+- **`cross_recurrence_network` linked 95% of pairs when asked for 5%.**
+- **`correlation_network` and `partial_correlation_network`** raised for
+  `rule="epsilon"`. Weights are absolute correlations for every rule.
+- **Community detection read distances as tie strengths**, for networks built from
+  distances, so the farthest series were grouped first.
+- **Moran's I had no valid z-score.** It divided by a fixed 0.1. It now uses the
+  exact variance for normal data.
+- **`min_clearance` on natural visibility graphs** measured from a level line and was
+  often negative. It is now the gap under the line of sight.
+- `compare_network_features` compared raw features, so the largest one decided and
+  all series looked alike. Features are standardized first.
+- `rqa_full` and `rqa_measures` leave the line of identity out.
+- Density of transition networks counted loops and could reach 2. Triangle counts
+  used only edges that pointed forward.
+- CCM counted surrogates without a value in favour of significance.
+- **`load_series_from_parquet_polars`** returned times and values of different length
+  when a reading was not finite, lost the whole bucket around it, took an unknown
+  `agg` for the mean and failed for text times or bounds with a time zone.
+  `from_polars` named groups `"('a',)"`.
+- Plots. The degree distribution lost its largest degree, the window feature map
+  truncated integers and could not take a list of rows, undirected ordinal graphs
+  lost counts, and `theiler_window` was ignored for nearest neighbours.
 - **HVG was wrong whenever values repeat.** An intermediate sample equal to the
   lower end did not block, against the documented rule and Luque et al. (2009).
   `HVG().build([1, 1, 2])` returned the edge `(0, 2)`. The numba and Rust
@@ -154,6 +195,14 @@ See `docs/methods/causal_discovery.rst` for measured error rates and
   rejected.
 
 ### Fixed
+- **Scikit-learn's `clone`, cross-validation and grid search dropped builder options**
+  of `NetworkFeatureExtractor` and `RollingNetworkFeatureExtractor`, and ran with the
+  defaults.
+- **A graph built with `output="stats"` or `"degrees"` converted to an empty graph.**
+  `as_networkx()`, `adjacency_matrix()` and `edges_coo()` now raise.
+- `run_dynamic_analysis` ignored misspelled options and unknown metrics.
+- Unknown metrics in the Rust extension were taken for Euclidean and now raise.
+- Leiden communities and `ts2net.networks.core.net_enn_approx` raised every time.
 - **P-values in `ts2net.stats.null_models` are ranks.** They came from a normal
   approximation, which could report values far smaller than the number of
   surrogates supports. A metric that is constant over the surrogates no longer
@@ -222,6 +271,8 @@ See `docs/methods/causal_discovery.rst` for measured error rates and
 - `benchmarks/bench_visibility.py` times two checkouts against each other.
 
 ### Removed
+- `iAAFT`, `motif_zscores` and `link_significance_from_D` of `ts2net.stats`, which were
+  second or meaningless versions of `iaaft`, `motif_zscore` and `corr_sig`.
 - The `spain_hvg_mean_degree` validation fixture. It checked a stored output of
   the old solver against a range that output had suggested.
 

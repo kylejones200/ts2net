@@ -5,7 +5,7 @@ Provides functions to compute edge weights using different modes:
 - absdiff: Absolute difference in values
 - time_gap: Temporal distance
 - slope: Slope of the line connecting points
-- min_clearance: Minimum clearance above intermediate points
+- min_clearance: Smallest gap between the line of sight and the samples under it
 """
 
 from __future__ import annotations
@@ -17,10 +17,7 @@ WeightMode = Literal["absdiff", "time_gap", "min_clearance", "slope"]
 
 
 def compute_weight(
-    x: np.ndarray,
-    i: int,
-    j: int,
-    mode: WeightMode
+    x: np.ndarray, i: int, j: int, mode: WeightMode, kind: str = "hvg"
 ) -> float:
     """Compute edge weight for visibility graph edge (i, j).
     
@@ -34,6 +31,9 @@ def compute_weight(
         Destination node index
     mode : str
         Weight mode: "absdiff", "time_gap", "slope", or "min_clearance"
+    kind : {"hvg", "nvg"}
+        Line of sight that ``"min_clearance"`` measures from: level with the
+        lower end, or straight between both ends.
     
     Returns
     -------
@@ -53,47 +53,54 @@ def compute_weight(
         return float((x[j] - x[i]) / (j - i))
     
     if mode == "min_clearance":
-        return float(_min_clearance(x, i=i, j=j))
-    
+        part = np.asarray(x)[min(i, j) : max(i, j) + 1]
+        ends = np.array([[0, len(part) - 1]])
+        return float(_min_clearance(part, ends, np.arange(len(part)), kind)[0])
+
     raise ValueError(f"Unknown weight mode: {mode}")
 
 
-def _min_clearance(x: np.ndarray, *, i: int, j: int) -> float:
-    """Compute minimum clearance between points i and j for visibility.
-    
-    The minimum clearance is the minimum distance between the baseline
-    (min(x[i], x[j])) and the highest intermediate point.
-    
-    Parameters
-    ----------
-    x : array
-        Time series values
-    i : int
-        First point index
-    j : int
-        Second point index
-    
-    Returns
-    -------
-    clearance : float
-        Minimum clearance (inf if no intermediate points or all below baseline)
+def _min_clearance(
+    x: np.ndarray, edges: np.ndarray, t: np.ndarray, kind: str
+) -> np.ndarray:
+    """Gap between each line of sight and the highest sample under it.
+
+    Infinite for neighbours, which have nothing between them.
     """
-    lo, hi = (i, j) if i < j else (j, i)
-    if hi - lo <= 1:
-        return float("inf")
-    
-    baseline = min(x[lo], x[hi])
-    mid = x[lo + 1 : hi]
-    if len(mid) == 0:
-        return float("inf")
-    
-    return float(baseline - np.max(mid))
+    if kind not in ("hvg", "nvg"):
+        raise ValueError(f"kind must be 'hvg' or 'nvg', got {kind!r}")
+    out = np.full(len(edges), np.inf)
+    far = np.flatnonzero(edges[:, 1] - edges[:, 0] > 1)
+    if not len(far):
+        return out
+    i, j = edges[far, 0], edges[far, 1]
+    if kind == "hvg":
+        # reduceat over (i + 1, j) pairs: the even entries are the maxima
+        # of the samples strictly between the ends.
+        between = np.maximum.reduceat(x, np.column_stack([i + 1, j]).ravel())[::2]
+        out[far] = np.minimum(x[i], x[j]) - between
+        return out
+    # Every sample under every line, a bounded number of samples at a time.
+    under = j - i - 1
+    batch = np.cumsum(under) // 4_000_000
+    for b in np.unique(batch):
+        pick = np.flatnonzero(batch == b)
+        first = np.cumsum(under[pick]) - under[pick]
+        line = np.repeat(pick, under[pick])
+        a, z = i[line], j[line]
+        k = a + 1 + np.arange(len(line)) - np.repeat(first, under[pick])
+        sight = x[a] + (x[z] - x[a]) * ((t[k] - t[a]) / (t[z] - t[a]))
+        # Visible means positive; rounding can put it a hair below zero.
+        gap = np.minimum.reduceat(sight - x[k], first)
+        out[far[pick]] = np.maximum(gap, 0.0)
+    return out
 
 
 def recompute_weights(
     x: np.ndarray,
     edges: list,
-    mode: WeightMode
+    mode: WeightMode,
+    kind: str = "hvg",
 ) -> list:
     """Recompute weights for existing edges using a different weight mode.
     
@@ -105,6 +112,8 @@ def recompute_weights(
         List of edges as (i, j) or (i, j, old_weight) tuples
     mode : str
         Weight mode to use
+    kind : {"hvg", "nvg"}
+        See :func:`compute_weight`.
     
     Returns
     -------
@@ -118,14 +127,18 @@ def recompute_weights(
         else:
             i, j = edge[0], edge[1]
         
-        weight = compute_weight(x, i, j, mode)
+        weight = compute_weight(x, i, j, mode, kind)
         weighted_edges.append((i, j, weight))
     
     return weighted_edges
 
 
 def edge_weights(
-    x: np.ndarray, edges: np.ndarray, mode: WeightMode, t: np.ndarray | None = None
+    x: np.ndarray,
+    edges: np.ndarray,
+    mode: WeightMode,
+    t: np.ndarray | None = None,
+    kind: str = "hvg",
 ) -> np.ndarray:
     """Weights of every edge at once; the array form of :func:`compute_weight`.
 
@@ -138,7 +151,9 @@ def edge_weights(
     mode : str
         Weight mode.
     t : array (n,), optional
-        Sample times for ``"time_gap"`` and ``"slope"``.
+        Sample times. All but ``"absdiff"`` depend on them.
+    kind : {"hvg", "nvg"}
+        See :func:`compute_weight`.
 
     Returns
     -------
@@ -153,13 +168,5 @@ def edge_weights(
     if mode == "slope":
         return (x[j] - x[i]) / gap_in_time
     if mode == "min_clearance":
-        out = np.full(len(edges), np.inf)
-        gap = j - i > 1
-        if gap.any():
-            # reduceat over (i + 1, j) pairs: the even entries are the maxima
-            # of the samples strictly between the ends.
-            bounds = np.column_stack([i[gap] + 1, j[gap]]).ravel()
-            between = np.maximum.reduceat(x, bounds)[::2]
-            out[gap] = np.minimum(x[i[gap]], x[j[gap]]) - between
-        return out
+        return _min_clearance(x, edges, np.arange(len(x)) if t is None else t, kind)
     raise ValueError(f"Unknown weight mode: {mode}")

@@ -374,7 +374,9 @@ def build_graph_report(
     for u, v, data in G.edges(data=True):
         w = abs(float(data.get("weight", 1.0)))
         edges_with_weight.append((u, v, w))
-    edges_with_weight.sort(key=lambda t: -t[2])
+    # Under a distance the strongest link is the shortest
+    closest_first = G.graph.get("weight") == "distance"
+    edges_with_weight.sort(key=lambda t: t[2], reverse=not closest_first)
     for u, v, _ in edges_with_weight[:max_edges]:
         edge_explanations.append(
             explain_edge_from_graph(G, u, v, method=method, parameters=params)
@@ -490,7 +492,7 @@ def build_decision_package(
                 "Review anomalous windows for sensor drift or failure precursors"
             )
         else:
-            confidence.append("No anomalous windows above default threshold")
+            confidence.append("No anomalous windows beyond chance")
 
     if causal is not None:
         sig = causal.significant_edges()

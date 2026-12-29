@@ -66,6 +66,16 @@ fn as_edges(edges: PyReadonlyArray2<usize>) -> PyResult<Vec<(usize, usize)>> {
 // --------- visibility graphs ----------
 //
 
+/// A misspelled metric must not quietly become Euclidean.
+fn known_metric(name: &str) -> PyResult<Metric> {
+    match name {
+        "euclidean" | "manhattan" | "chebyshev" => Ok(Metric::from_name(name)),
+        _ => Err(PyValueError::new_err(format!(
+            "metric must be 'euclidean', 'manhattan' or 'chebyshev', got '{name}'"
+        ))),
+    }
+}
+
 #[pyfunction]
 #[pyo3(signature = (y, limit=None))]
 fn hvg_edges(
@@ -343,7 +353,7 @@ fn recurrence_edges(
     if !["euclidean", "manhattan", "chebyshev"].contains(&metric) {
         return Err(PyValueError::new_err(format!("unknown metric {metric:?}")));
     }
-    let metric = Metric::from_name(metric);
+    let metric = known_metric(metric)?;
     let points = as_2d(x)?;
     let pairs = py
         .detach(|| distance::recurrence_pairs(&points, rule, metric))
@@ -365,7 +375,7 @@ fn rn_adj_epsilon(
     theiler: usize,
 ) -> PyResult<Py<PyArray2<u8>>> {
     let points = as_2d(x)?;
-    let metric = Metric::from_name(metric);
+    let metric = known_metric(metric)?;
     let adj = py.detach(|| graphs::rn_adj_epsilon(&points, eps, metric, theiler));
     Ok(adj.into_pyarray(py).unbind())
 }

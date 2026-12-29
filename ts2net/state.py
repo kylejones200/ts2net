@@ -41,9 +41,9 @@ DelayRule = Literal["mutual_information", "autocorrelation"]
 #: ``tests/test_state_space_reconstruction.py`` are measured against.
 FNN_TOLERANCE = 0.01
 
-#: Cao's E2 sits near 1.0 for stochastic data and departs from it for
-#: deterministic data. Measured values are ~1.14 for white noise against ~0.04
-#: for Lorenz, so the boundary is not delicate.
+#: Cao's E2 sits near 1.0 at every dimension for stochastic data and departs from
+#: it at some dimension for deterministic data. Its largest departure is about 0.05
+#: for 3000 samples of white noise and 0.9 for Lorenz.
 E2_STOCHASTIC_BAND = 0.25
 
 
@@ -75,8 +75,9 @@ class ReconstructionDiagnostics:
 
     looks_stochastic: bool
     """Cao's E2 stayed within :data:`E2_STOCHASTIC_BAND` of 1.0 at every
-    dimension, the signature of a stochastic rather than deterministic
-    process."""
+    dimension, and most neighbours in one dimension were false. The second part
+    keeps an almost exactly periodic series, whose E2 is flat too, from counting
+    as noise."""
 
     def summary(self) -> str:
         """One line a person can read, including when nothing was found."""
@@ -85,6 +86,11 @@ class ReconstructionDiagnostics:
                 "no finite embedding dimension found"
                 + (" (consistent with a stochastic process)" if self.looks_stochastic
                    else "")
+            )
+        elif self.looks_stochastic:
+            # Autocorrelated noise passes the neighbour test at some dimension.
+            verdict = (
+                "embedding found, but the series behaves like a stochastic process"
             )
         else:
             verdict = "embedding found"
@@ -148,8 +154,13 @@ class StateSpace:
         graph.remove_edges_from(nx.selfloop_edges(graph))
         return graph
 
-    def epsilon_for_density(self, target_density: float) -> float:
+    def epsilon_for_density(
+        self, target_density: float, *, metric: str = "euclidean", theiler: int = 0
+    ) -> float:
         """The threshold giving approximately the requested recurrence density.
+
+        Density is over the pairs that :meth:`recurrence` can join. Pass it the
+        same ``metric`` and ``theiler``.
 
         Recurrence results are only comparable between signals at a matched
         density, because an absolute epsilon means different things at
@@ -157,25 +168,25 @@ class StateSpace:
         """
         if not 0.0 < target_density < 1.0:
             raise ValueError("target_density must lie in (0, 1)")
+        order = {"euclidean": 2, "manhattan": 1, "chebyshev": np.inf}
+        if metric not in order:
+            raise ValueError(f"metric must be one of {sorted(order)}, got {metric!r}")
         points = self.points
         n = points.shape[0]
-        if n < 2:
-            raise ValueError("need at least two states")
-        # Sub-sample the pair distances for large state spaces; the quantile
-        # does not need every pair and the full matrix is O(n^2).
+        if n < theiler + 2:
+            raise ValueError(f"need at least {theiler + 2} states, got {n}")
+        # Sub-sample the pairs of large state spaces. The quantile does not need
+        # every pair and the full matrix is O(n^2).
         rng = np.random.default_rng(0)
         max_pairs = 2_000_000
-        total_pairs = n * (n - 1) // 2
-        if total_pairs <= max_pairs:
-            diff = points[:, None, :] - points[None, :, :]
-            distances = np.sqrt(np.einsum("ijk,ijk->ij", diff, diff))
-            sample = distances[np.triu_indices(n, k=1)]
+        if n * (n - 1) // 2 <= max_pairs:
+            rows, cols = np.triu_indices(n, k=theiler + 1)
         else:
-            rows = rng.integers(0, n, size=max_pairs)
-            cols = rng.integers(0, n, size=max_pairs)
-            keep = rows != cols
-            sample = np.linalg.norm(points[rows[keep]] - points[cols[keep]], axis=1)
-        return float(np.quantile(sample, target_density))
+            rows, cols = rng.integers(0, n, size=(2, max_pairs))
+            keep = np.abs(rows - cols) > theiler
+            rows, cols = rows[keep], cols[keep]
+        apart = np.linalg.norm(points[rows] - points[cols], ord=order[metric], axis=1)
+        return float(np.quantile(apart, target_density))
 
 
 def select_delay(
@@ -250,6 +261,7 @@ def reconstruct(
     finite_e2 = finite_e2[np.isfinite(finite_e2)]
     looks_stochastic = bool(
         finite_e2.size > 0
+        and fnn_curve[0] > 0.5
         and np.all(np.abs(finite_e2 - 1.0) <= E2_STOCHASTIC_BAND)
     )
 

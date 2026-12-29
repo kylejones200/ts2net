@@ -109,7 +109,7 @@ def cross_recurrence_network(
     diff = np.abs(x[:, None] - y[None, :])
     if epsilon is None:
         off_diag = diff[~np.eye(n, dtype=bool)]
-        epsilon = float(np.percentile(off_diag, 100 * (1 - target_density)))
+        epsilon = float(np.percentile(off_diag, 100 * target_density))
 
     R = diff <= epsilon
     np.fill_diagonal(R, False)

@@ -15,7 +15,7 @@ from typing import List, Any, Optional, Tuple, Dict
 @dataclass
 class CorrSigResult:
     r: float
-    n: int
+    n: float
     ci: Tuple[float, float]
     alpha: float
     sig: bool
@@ -23,7 +23,7 @@ class CorrSigResult:
     def summary(self) -> SummaryTable:
         rows = [
             ["r", _fmt(self.r)],
-            ["n", str(self.n)],
+            ["n", f"{self.n:.0f}"],
             [f"CI {1-self.alpha:.2f}", f"[{_fmt(self.ci[0])}, {_fmt(self.ci[1])}]"],
             ["significant", "yes" if self.sig else "no"],
         ]
@@ -34,7 +34,7 @@ class CorrSigResult:
 class CCFResult:
     r: float
     lag: int
-    n_eff: int
+    n_eff: float
     ci: Tuple[float, float]
     alpha: float
     sig: bool
@@ -43,7 +43,7 @@ class CCFResult:
         rows = [
             ["max r", _fmt(self.r)],
             ["lag", str(self.lag)],
-            ["n_eff", str(self.n_eff)],
+            ["n_eff", f"{self.n_eff:.0f}"],
             [f"CI {1-self.alpha:.2f}", f"[{_fmt(self.ci[0])}, {_fmt(self.ci[1])}]"],
             ["significant", "yes" if self.sig else "no"],
         ]

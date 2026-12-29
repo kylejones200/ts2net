@@ -12,8 +12,9 @@ from typing import Any, Dict, Iterable, Literal, Optional, Tuple, Union
 
 import numpy as np
 import networkx as nx
-from scipy.spatial.distance import cdist, pdist, squareform
+from scipy.spatial.distance import cdist, pdist
 
+from ts2net.core.visibility.weights import compute_weight
 from ts2net.core import embed as _embed
 
 
@@ -103,6 +104,7 @@ def build_visibility_graph(
     for i in range(n):
         g.add_node(i, t=i, x=float(x[i]))
 
+    sight = "hvg" if kind == "hvg" else "nvg"
     for i, j in edges:
         if not include_self_loops and i == j:
             continue
@@ -112,7 +114,7 @@ def build_visibility_graph(
 
         attrs: Dict[str, Any] = {}
         if mode != "none":
-            attrs["weight"] = _vis_weight(x, i=u, j=v, mode=mode)
+            attrs["weight"] = compute_weight(x, u, v, mode, sight)
         g.add_edge(u, v, **attrs)
 
     pos = {i: np.array([i, x[i]], dtype=dtype) for i in range(n)} if return_pos else None
@@ -174,35 +176,6 @@ def _visibility_edges(
     raise ValueError(f"Unknown kind {kind}")
 
 
-def _vis_weight(x: np.ndarray, *, i: int, j: int, mode: WeightMode) -> float:
-    """Compute edge weight for visibility graph edge (i, j)."""
-    if i == j:
-        return 0.0
-    if mode == "absdiff":
-        return float(abs(x[j] - x[i]))
-    if mode == "time_gap":
-        return float(abs(j - i))
-    if mode == "slope":
-        return float((x[j] - x[i]) / (j - i))
-    if mode == "min_clearance":
-        return float(_min_clearance(x, i=i, j=j))
-    if mode == "none":
-        return 1.0
-    raise ValueError(f"Unknown weight mode {mode}")
-
-
-def _min_clearance(x: np.ndarray, *, i: int, j: int) -> float:
-    """Compute minimum clearance between points i and j for visibility."""
-    lo, hi = (i, j) if i < j else (j, i)
-    if hi - lo <= 1:
-        return float("inf")
-    baseline = min(x[lo], x[hi])
-    mid = x[lo + 1 : hi]
-    if len(mid) == 0:
-        return float("inf")
-    return float(baseline - np.max(mid))
-
-
 def build_recurrence_graph(
     x: Union[np.ndarray, Iterable[float]],
     *,
@@ -236,8 +209,9 @@ def build_recurrence_graph(
             - "fraction_max": eps * max_pairwise_distance.
             - "percentile": eps is a percentile in [0, 100].
         metric: Distance metric in state space.
-        exclude_diagonal: Remove self edges.
-        theiler_window: Exclude edges for ``abs(i - j) <= theiler_window``.
+        exclude_diagonal: Leave out the edge of each state to itself.
+        theiler_window: Exclude edges for ``0 < abs(i - j) <= theiler_window``, kNN
+            edges included.
         knn: If > 0, also connect k nearest neighbors per node.
         knn_mode: How to apply knn edges.
             - "none": ignore knn parameter.
@@ -260,260 +234,76 @@ def build_recurrence_graph(
             - meta: method and parameters.
     """
     x = np.asarray(x, dtype=dtype)
-    
-    # Handle multivariate input (already embedded) vs 1D (needs embedding)
-    if x.ndim == 1:
-        # Embed 1D series
-        embedded = _embed(x, m=embed_dim, tau=delay)
-        n_original = len(x)
-    else:
-        # Already embedded or multivariate
-        embedded = x
-        n_original = len(x)
-    
-    n_embedded = len(embedded)
-    
-    # Compute pairwise distances
-    if metric == "euclidean":
-        dist_metric = "euclidean"
-    elif metric == "sqeuclidean":
-        dist_metric = "sqeuclidean"
-    elif metric == "manhattan":
-        dist_metric = "cityblock"
-    elif metric == "chebyshev":
-        dist_metric = "chebyshev"
-    else:
+    # A series is embedded. Rows of a table are states already.
+    embedded = _embed(x, m=embed_dim, tau=delay) if x.ndim == 1 else x
+    n_original, n_embedded = len(x), len(embedded)
+
+    names = {"manhattan": "cityblock"}
+    if metric not in ("euclidean", "sqeuclidean", "manhattan", "chebyshev"):
         raise ValueError(f"Unknown metric: {metric}")
-    
-    # For large n, use incremental edge building to avoid full distance matrix
-    use_incremental = n_embedded > 5_000
-    
-    if use_incremental:
-        # Build edges incrementally without storing full distance matrix
-        D = None
-        import warnings
-        warnings.warn(
-            f"Using incremental distance computation for n={n_embedded}. "
-            f"This avoids storing the full distance matrix.",
-            UserWarning
-        )
+    if weight_mode not in ("distance", "inverse_distance"):
+        raise ValueError(f"Unknown weight_mode: {weight_mode}")
+    if knn_mode not in ("none", "mutual", "directed"):
+        raise ValueError(f"Unknown knn_mode: {knn_mode}")
+    if knn >= n_embedded:
+        raise ValueError(f"knn must be below the number of states, {n_embedded}")
+
+    def blocks(size: int = 1000):
+        """Distances from a block of states to all, without holding every pair."""
+        for start in range(0, n_embedded, size):
+            part = embedded[start : start + size]
+            yield start, cdist(part, embedded, metric=names.get(metric, metric))
+
+    if eps_mode == "fraction_max":
+        eps_threshold = eps * max(dist.max() for _, dist in blocks())
+    elif eps_mode == "percentile":
+        # Of 2,000 states spread over the series when there are more
+        few = embedded[np.unique(np.linspace(0, n_embedded - 1, 2000).astype(int))]
+        eps_threshold = np.percentile(pdist(few, names.get(metric, metric)), eps)
     else:
-        # For small n, compute full distance matrix (faster)
-        D = cdist(embedded, embedded, metric=dist_metric)
-    
-    # Resolve epsilon threshold
-    if use_incremental:
-        # For incremental mode, we need to estimate max distance first
-        # Sample a subset to estimate max distance
-        sample_size = min(1000, n_embedded)
-        sample_indices = np.random.choice(n_embedded, size=sample_size, replace=False)
-        sample_embedded = embedded[sample_indices]
-        sample_D = cdist(sample_embedded, sample_embedded, metric=dist_metric)
-        sample_max_dist = np.max(sample_D[np.triu_indices_from(sample_D, k=1)])
-        
-        if eps_mode == "fraction_max":
-            eps_threshold = eps * sample_max_dist
-        elif eps_mode == "percentile":
-            # Estimate percentile from sample
-            sample_triu = sample_D[np.triu_indices_from(sample_D, k=1)]
-            eps_threshold = np.percentile(sample_triu, eps)
-        else:
-            raise ValueError(f"Unknown eps_mode: {eps_mode}")
-    else:
-        # Use full distance matrix
-        if eps_mode == "fraction_max":
-            max_dist = np.max(D[np.triu_indices_from(D, k=1)])
-            eps_threshold = eps * max_dist
-        elif eps_mode == "percentile":
-            # Get upper triangle (excluding diagonal)
-            triu_dists = D[np.triu_indices_from(D, k=1)]
-            eps_threshold = np.percentile(triu_dists, eps)
-        else:
-            raise ValueError(f"Unknown eps_mode: {eps_mode}")
-    
-    # Determine if we need a directed graph
-    is_directed = (knn_mode == "directed")
+        raise ValueError(f"Unknown eps_mode: {eps_mode}")
+
+    is_directed = knn_mode == "directed"
     G: Union[nx.Graph, nx.DiGraph] = nx.DiGraph() if is_directed else nx.Graph()
-    
-    # Add nodes with attributes
-    for i in range(n_embedded):
-        node_attrs = {
-            "t": i,  # Time index
-            "state": embedded[i].copy(),  # Embedded state vector
-        }
-        G.add_node(i, **node_attrs)
-    
-    # Build epsilon-recurrence edges
-    if use_incremental:
-        # Incremental mode: compute distances on-the-fly
+    G.add_nodes_from(
+        (i, {"t": i, "state": state.copy()}) for i, state in enumerate(embedded)
+    )
+
+    def link(i: int, j: int, dist: float, **attrs) -> None:
+        attrs["dist"] = dist
+        if weighted:
+            attrs["weight"] = dist if weight_mode == "distance" else 1 / (1 + dist)
+        G.add_edge(i, j, **attrs)
+
+    nearest: list[dict[int, float]] = []
+    for start, dist in blocks():
+        for i, row in enumerate(dist, start):
+            # Later states only, and back again when edges have a direction
+            later = i + 1 + theiler_window
+            for j in (later + np.flatnonzero(row[later:] <= eps_threshold)).tolist():
+                link(i, j, float(row[j]))
+                if is_directed:
+                    link(j, i, float(row[j]))
+            if knn > 0 and knn_mode != "none":
+                row = row.copy()
+                row[max(0, i - theiler_window) : later] = np.inf
+                near = np.argsort(row, kind="stable")[:knn].tolist()
+                nearest.append({j: float(row[j]) for j in near if np.isfinite(row[j])})
+    for i, near in enumerate(nearest):
+        for j, dist in near.items():
+            if knn_mode == "directed" or i in nearest[j]:
+                link(i, j, dist, knn=True)
+    if not exclude_diagonal:
         for i in range(n_embedded):
-            for j in range(i + 1, n_embedded):
-                # Apply Theiler window
-                if theiler_window > 0 and abs(i - j) <= theiler_window:
-                    continue
-                
-                # Compute distance on-the-fly
-                if metric == "euclidean":
-                    dist = np.linalg.norm(embedded[i] - embedded[j])
-                elif metric == "sqeuclidean":
-                    diff = embedded[i] - embedded[j]
-                    dist = np.dot(diff, diff)
-                elif metric == "manhattan":
-                    dist = np.sum(np.abs(embedded[i] - embedded[j]))
-                elif metric == "chebyshev":
-                    dist = np.max(np.abs(embedded[i] - embedded[j]))
-                else:
-                    # Fallback to cdist for single pair
-                    dist = cdist(embedded[i:i+1], embedded[j:j+1], metric=dist_metric)[0, 0]
-                
-                # Epsilon rule
-                if dist <= eps_threshold:
-                    edge_attrs: Dict[str, Any] = {"dist": float(dist)}
-                    
-                    if weighted:
-                        if weight_mode == "distance":
-                            edge_attrs["weight"] = float(dist)
-                        elif weight_mode == "inverse_distance":
-                            edge_attrs["weight"] = 1.0 / (1.0 + float(dist))
-                        else:
-                            raise ValueError(f"Unknown weight_mode: {weight_mode}")
-                    
-                    G.add_edge(i, j, **edge_attrs)
-    else:
-        # Full matrix mode: use precomputed distances
-        for i in range(n_embedded):
-            for j in range(i + 1, n_embedded):
-                # Apply Theiler window
-                if theiler_window > 0 and abs(i - j) <= theiler_window:
-                    continue
-                
-                dist = D[i, j]
-                
-                # Epsilon rule
-                if dist <= eps_threshold:
-                    edge_attrs: Dict[str, Any] = {"dist": float(dist)}
-                    
-                    if weighted:
-                        if weight_mode == "distance":
-                            edge_attrs["weight"] = float(dist)
-                        elif weight_mode == "inverse_distance":
-                            edge_attrs["weight"] = 1.0 / (1.0 + float(dist))
-                        else:
-                            raise ValueError(f"Unknown weight_mode: {weight_mode}")
-                    
-                    G.add_edge(i, j, **edge_attrs)
-    
-    # Add kNN edges if requested
-    if knn > 0 and knn_mode != "none":
-        if use_incremental:
-            # For large n, use approximate kNN if available
-            try:
-                from pynndescent import NNDescent
-                # Build approximate kNN index
-                index = NNDescent(embedded, metric=dist_metric, n_neighbors=knn+1)
-                index.prepare()
-            except ImportError:
-                # Fall back to exact kNN (may be slow for very large n)
-                index = None
-        else:
-            index = None
-        
-        for i in range(n_embedded):
-            if index is not None:
-                # Use approximate kNN
-                neighbors, distances_knn = index.query(embedded[i:i+1], k=knn+1)
-                # Remove self (first neighbor is usually self)
-                neighbors = neighbors[0]
-                distances_knn = distances_knn[0]
-                k_nearest = [(int(neighbors[j]), float(distances_knn[j])) 
-                            for j in range(len(neighbors)) 
-                            if neighbors[j] != i][:knn]
-            else:
-                # Use exact kNN from distance matrix or compute on-the-fly
-                if D is not None:
-                    distances = [(j, D[i, j]) for j in range(n_embedded) if i != j]
-                else:
-                    # Compute distances on-the-fly
-                    distances = []
-                    for j in range(n_embedded):
-                        if i != j:
-                            if metric == "euclidean":
-                                dist = np.linalg.norm(embedded[i] - embedded[j])
-                            elif metric == "sqeuclidean":
-                                diff = embedded[i] - embedded[j]
-                                dist = np.dot(diff, diff)
-                            elif metric == "manhattan":
-                                dist = np.sum(np.abs(embedded[i] - embedded[j]))
-                            elif metric == "chebyshev":
-                                dist = np.max(np.abs(embedded[i] - embedded[j]))
-                            else:
-                                dist = cdist(embedded[i:i+1], embedded[j:j+1], metric=dist_metric)[0, 0]
-                            distances.append((j, dist))
-                distances.sort(key=lambda x: x[1])
-                k_nearest = distances[:knn]
-            
-            if knn_mode == "mutual":
-                # Only add if mutual
-                for j, dist in k_nearest:
-                    # Check if j also has i in its k nearest
-                    if D is not None:
-                        j_distances = [(k, D[j, k]) for k in range(n_embedded) if j != k]
-                    else:
-                        # Compute distances on-the-fly
-                        j_distances = []
-                        for k in range(n_embedded):
-                            if j != k:
-                                if metric == "euclidean":
-                                    d = np.linalg.norm(embedded[j] - embedded[k])
-                                elif metric == "sqeuclidean":
-                                    diff = embedded[j] - embedded[k]
-                                    d = np.dot(diff, diff)
-                                elif metric == "manhattan":
-                                    d = np.sum(np.abs(embedded[j] - embedded[k]))
-                                elif metric == "chebyshev":
-                                    d = np.max(np.abs(embedded[j] - embedded[k]))
-                                else:
-                                    d = cdist(embedded[j:j+1], embedded[k:k+1], metric=dist_metric)[0, 0]
-                                j_distances.append((k, d))
-                    j_distances.sort(key=lambda x: x[1])
-                    j_k_nearest = [k for k, _ in j_distances[:knn]]
-                    if i in j_k_nearest:
-                        edge_attrs = {"dist": float(dist), "knn": True}
-                        if weighted:
-                            if weight_mode == "distance":
-                                edge_attrs["weight"] = float(dist)
-                            elif weight_mode == "inverse_distance":
-                                edge_attrs["weight"] = 1.0 / (1.0 + float(dist))
-                        G.add_edge(i, j, **edge_attrs)
-            elif knn_mode == "directed":
-                # Add directed edges
-                for j, dist in k_nearest:
-                    edge_attrs = {"dist": float(dist), "knn": True}
-                    if weighted:
-                        if weight_mode == "distance":
-                            edge_attrs["weight"] = float(dist)
-                        elif weight_mode == "inverse_distance":
-                            edge_attrs["weight"] = 1.0 / (1.0 + float(dist))
-                    G.add_edge(i, j, **edge_attrs)
-    
-    # Remove diagonal if requested
-    if exclude_diagonal:
-        G.remove_edges_from([(i, i) for i in range(n_embedded) if G.has_edge(i, i)])
-    
-    # Build position dictionary
+            link(i, i, 0.0)
+
     pos: Optional[Dict[int, np.ndarray]] = None
     if return_pos:
-        if embed_dim == 2:
-            # Use 2D embedding directly
-            pos = {i: embedded[i] for i in range(n_embedded)}
-        elif embed_dim > 2:
-            # Project to 2D using PCA or first two dimensions
-            # For simplicity, use first two dimensions
+        if embedded.shape[1] >= 2:
             pos = {i: embedded[i][:2] for i in range(n_embedded)}
         else:
-            # 1D embedding - use (time, value) layout
             pos = {i: np.array([i, embedded[i][0]]) for i in range(n_embedded)}
-    
+
     # Build metadata
     meta = {
         "method": "recurrence",
@@ -562,7 +352,7 @@ def build_ordinal_partition_graph(
         include_self_loops: If True, allow self-transitions.
         tie_break: How to handle ties in permutation patterns.
             - "stable": Use stable sort (preserves order of ties).
-            - "jitter": Add small noise to break ties.
+            - "jitter": Rank equal values in a fixed random order.
         return_pos: If True, compute 2D positions for nodes (default False).
         dtype: Numeric dtype.
 
@@ -581,14 +371,14 @@ def build_ordinal_partition_graph(
     if n < embed_dim:
         raise ValueError(f"Series too short: n={n} < embed_dim={embed_dim}")
     
-    # Handle tie breaking
+    # Equal values rank in order of time, or in a fixed random order.
+    second = np.arange(n)
     if tie_break == "jitter":
-        # Add tiny random noise to break ties
-        noise = np.random.RandomState(42).uniform(-1e-10, 1e-10, size=n)
-        x = x + noise
+        second = np.random.default_rng(42).permutation(n)
     
     # Embed time series
     embedded = _embed(x, m=embed_dim, tau=delay)
+    keys = _embed(second, m=embed_dim, tau=delay)
     n_windows = len(embedded)
     
     # Extract ordinal patterns
@@ -597,9 +387,9 @@ def build_ordinal_partition_graph(
     node_to_pattern = {}
     pattern_counts = {}
     
-    for i, window in enumerate(embedded):
+    for window, key in zip(embedded, keys, strict=True):
         # Get permutation pattern (argsort gives ranks)
-        pattern = tuple(np.argsort(window, kind="stable").tolist())
+        pattern = tuple(np.lexsort((key, window)).tolist())
         patterns.append(pattern)
         
         # Track unique patterns
@@ -637,6 +427,8 @@ def build_ordinal_partition_graph(
             continue
         
         edge = (source_node, target_node)
+        if not directed:
+            edge = (min(edge), max(edge))
         transition_counts[edge] = transition_counts.get(edge, 0) + 1
     
     # Add edges with weights
@@ -686,7 +478,9 @@ def optimal_lag(x: np.ndarray, max_lag: int = 50) -> int:
     Returns:
         Optimal delay τ (in samples).
     """
-    x = np.asarray(x).flatten()
+    x = np.asarray(x, dtype=float).flatten()
+    if np.ptp(x) == 0:
+        raise ValueError("a constant series has no optimal lag")
     n = len(x)
     max_lag = min(max_lag, n // 4)  # Don't exceed reasonable bounds
     
@@ -696,13 +490,13 @@ def optimal_lag(x: np.ndarray, max_lag: int = 50) -> int:
     autocorr = autocorr[n - 1:] / autocorr[n - 1]  # Normalize
     
     # Find first zero crossing
-    for lag in range(1, min(max_lag, len(autocorr))):
+    for lag in range(1, min(max_lag + 1, len(autocorr))):
         if autocorr[lag] <= 0:
             return lag
     
     # If no zero crossing, return lag with minimum autocorrelation
-    min_idx = np.argmin(autocorr[1:max_lag]) + 1
-    return min_idx
+    min_idx = np.argmin(autocorr[1 : max_lag + 1]) + 1
+    return int(min_idx)
 
 
 def optimal_dim(

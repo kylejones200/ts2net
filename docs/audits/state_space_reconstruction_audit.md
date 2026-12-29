@@ -7,6 +7,12 @@ the recurrence entry points are reconciled, and CCM is built on top. Sections
 1-8 are left as the investigation that led there; section 10 records what
 shipped and what the work found along the way.
 
+**Correction, December 2026.** Sections 1, 3 and 4a call the Rust and NumPy versions
+of FNN and Cao correct. They were not. Their results changed with the units of the
+series, which the signals used here did not reveal, and the values in section 3 come
+from that version. Both were rewritten for 0.10 and are tested at three scales on the
+Henon map and the Lorenz system in `tests/test_known_statistics.py`.
+
 **Reproduce:** `uv run pytest tests/test_state_space_reconstruction.py`
 
 ---
