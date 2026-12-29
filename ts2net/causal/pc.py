@@ -1,363 +1,223 @@
-"""
-Peter-Clark (PC) constraint-based causal discovery.
-"""
+"""The PC algorithm, for independent samples of variables without hidden causes."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from itertools import combinations
-from typing import Dict, FrozenSet, List, Literal, Optional, Set, Tuple, Union
+from typing import Any
 
 import networkx as nx
 import numpy as np
 from numpy.typing import NDArray
 
-from .ci_tests import ci_test
-from .lagged_panel import (
-    is_temporally_valid_edge,
-    lagged_panel_matrix,
-)
+from .ci_tests import partial_correlation_ci_test
+
+Independence = Callable[[int, int, tuple[int, ...]], bool]
+SepSets = dict[frozenset[int], frozenset[int]]
 
 
 @dataclass
 class PCResult:
-    """Output of the PC algorithm."""
+    """
+    Outcome of :func:`pc_algorithm`.
+
+    Attributes
+    ----------
+    cpdag : networkx.DiGraph
+        A link that could be oriented is one edge with ``edge_type="directed"``.
+        One that could not is a pair of edges with ``edge_type="undirected"``,
+        since both directions fit the data equally well.
+    skeleton : networkx.Graph
+        The links without direction.
+    separating_sets : dict
+        For each pair without a link, the variables that made it independent.
+    """
 
     cpdag: nx.DiGraph
     skeleton: nx.Graph
-    separating_sets: Dict[Tuple[int, int], FrozenSet[int]]
-    variable_names: List[str]
+    separating_sets: SepSets
+    variable_names: list[str]
     alpha: float
     n_obs: int
-    method: str = "pc"
-    metadata: Dict[str, object] = field(default_factory=dict)
 
-    def to_networkx(self) -> nx.DiGraph:
-        """Return the oriented CPDAG."""
-        return self.cpdag
+    def directed_edges(self) -> list[tuple[int, int]]:
+        """Links whose direction the data settle, as ``(cause, effect)``."""
+        return [
+            (u, v)
+            for u, v, kind in self.cpdag.edges(data="edge_type")
+            if kind == "directed"
+        ]
+
+
+def _check(
+    data: Any, names: Sequence[str] | None
+) -> tuple[NDArray[np.float64], list[str]]:
+    data = np.asarray(data, dtype=np.float64)
+    if data.ndim != 2 or data.shape[1] < 2:
+        raise ValueError(
+            f"data must be (n_samples, n_variables >= 2), got shape {data.shape}"
+        )
+    if len(data) < 10:
+        raise ValueError(f"at least 10 samples are needed, got {len(data)}")
+    if not np.isfinite(data).all():
+        raise ValueError("data contains NaN or infinity")
+    labels = (
+        list(names) if names is not None else [f"X{i}" for i in range(data.shape[1])]
+    )
+    if len(labels) != data.shape[1]:
+        raise ValueError(f"{len(labels)} variable_names for {data.shape[1]} variables")
+    return data, labels
+
+
+def _tester(data: NDArray[np.float64], alpha: float) -> Independence:
+    def independent(x: int, y: int, cond: tuple[int, ...]) -> bool:
+        return partial_correlation_ci_test(data, x, y, cond, alpha)[0]
+
+    return independent
+
+
+def _learn_skeleton(
+    n_vars: int, independent: Independence, largest: int
+) -> tuple[nx.Graph, SepSets]:
+    """
+    Remove every link that some set of neighbours explains.
+
+    Neighbours are fixed while one size of set is being tried, so the result
+    does not depend on the order of the variables (Colombo and Maathuis 2014).
+    """
+    graph = nx.complete_graph(n_vars)
+    separators: SepSets = {}
+    for size in range(largest + 1):
+        near = {v: set(graph[v]) for v in graph}
+        if all(len(s) - 1 < size for s in near.values()):
+            break
+        for x, y in sorted(graph.edges):
+            tried = set()
+            for side in (near[x] - {y}, near[y] - {x}):
+                for cond in combinations(sorted(side), size):
+                    if cond in tried:
+                        continue
+                    tried.add(cond)
+                    if independent(x, y, cond):
+                        graph.remove_edge(x, y)
+                        separators[frozenset((x, y))] = frozenset(cond)
+                        break
+                if not graph.has_edge(x, y):
+                    break
+    return graph, separators
+
+
+def _unshielded(graph: nx.Graph) -> list[tuple[int, int, int]]:
+    """Triples ``a - b - c`` with ``a`` and ``c`` not linked."""
+    return [
+        (a, b, c)
+        for b in sorted(graph)
+        for a, c in combinations(sorted(graph[b]), 2)
+        if not graph.has_edge(a, c)
+    ]
+
+
+def _orient(graph: nx.Graph, separators: SepSets) -> nx.DiGraph:
+    """Orient colliders, then everything that follows from them (Meek 1995)."""
+    arrows = {
+        arrow
+        for a, b, c in _unshielded(graph)
+        if b not in separators.get(frozenset((a, c)), frozenset())
+        for arrow in ((a, b), (c, b))
+    }
+    # Sampling error can ask for both directions. Then neither is known.
+    directed = {(u, v) for u, v in arrows if (v, u) not in arrows}
+    open_links = {
+        pair
+        for u, v in graph.edges
+        for pair in ((u, v), (v, u))
+        if (u, v) not in directed and (v, u) not in directed
+    }
+
+    def follows(b: int, c: int) -> bool:
+        """Must the open link ``b - c`` be ``b -> c``?"""
+        into_b = [a for a in graph[b] if (a, b) in directed]
+        into_c = [a for a in graph[c] if (a, c) in directed]
+        return (
+            # Otherwise a -> b <- c would be a collider that was not found.
+            any(a != c and not graph.has_edge(a, c) for a in into_b)
+            # Otherwise b -> a -> c -> b would be a cycle.
+            or any((b, a) in directed for a in into_c)
+            # Otherwise two such cycles could only be avoided by a new collider.
+            or any(
+                (b, a) in open_links
+                and (b, d) in open_links
+                and not graph.has_edge(a, d)
+                for a, d in combinations(into_c, 2)
+            )
+        )
+
+    while True:
+        found = next(((b, c) for b, c in sorted(open_links) if follows(b, c)), None)
+        if found is None:
+            break
+        directed.add(found)
+        open_links -= {found, found[::-1]}
+
+    out = nx.DiGraph()
+    out.add_nodes_from(graph)
+    out.add_edges_from(directed, edge_type="directed")
+    out.add_edges_from(open_links, edge_type="undirected")
+    return out
 
 
 def pc_algorithm(
-    data: NDArray[np.float64],
+    data: Any,
     alpha: float = 0.05,
-    variable_names: Optional[List[str]] = None,
-    max_conditioning_set: Optional[int] = None,
-    ci_method: Literal["partial_correlation"] = "partial_correlation",
+    variable_names: Sequence[str] | None = None,
+    max_conditioning_set: int | None = None,
 ) -> PCResult:
     """
-    Run the PC algorithm with partial-correlation CI tests.
+    Causal structure of variables from independent samples (Spirtes et al. 2000).
 
     Parameters
     ----------
-    data : array (n_samples, n_vars)
-        Observations (rows = samples).
+    data : array (n_samples, n_variables)
+        Independent rows. For time series use :func:`ts2net.causal.pcmci`, since
+        autocorrelation makes these tests reject far too often.
     alpha : float, default 0.05
-        Significance level for conditional independence tests.
+        Level of each independence test. Smaller values give sparser graphs.
     variable_names : list of str, optional
-        Labels for each column.
     max_conditioning_set : int, optional
-        Maximum conditioning set size (default: number of variables - 2).
-    ci_method : {"partial_correlation"}, default "partial_correlation"
-        Conditional independence test.
+        Largest number of variables to condition on. No limit by default.
 
-    Returns
-    -------
-    PCResult
-        Skeleton, separating sets, and oriented CPDAG.
+    Notes
+    -----
+    The result is right in the limit of many samples if every common cause of
+    two variables was measured, no cause cancels another exactly, there are no
+    feedback loops, and dependence is linear. Use :func:`fci_algorithm` if common
+    causes may be missing.
+
+    References
+    ----------
+    Spirtes, P., Glymour, C., & Scheines, R. (2000). *Causation, Prediction, and
+    Search* (2nd ed.). MIT Press.
+
+    Colombo, D., & Maathuis, M. H. (2014). *JMLR*, 15, 3921-3962.
+
+    Meek, C. (1995). *Proc. UAI*, 403-410.
 
     Examples
     --------
     >>> import numpy as np
+    >>> from ts2net.causal import pc_algorithm
     >>> rng = np.random.default_rng(0)
-    >>> x = rng.standard_normal(800)
-    >>> y = 0.8 * x + 0.1 * rng.standard_normal(800)
-    >>> z = 0.8 * y + 0.1 * rng.standard_normal(800)
-    >>> result = pc_algorithm(np.column_stack([x, y, z]), alpha=0.01)
-    >>> result.cpdag.number_of_edges() >= 2
-    True
+    >>> a, b = rng.standard_normal((2, 1000))
+    >>> c = a + b + rng.standard_normal(1000)
+    >>> sorted(pc_algorithm(np.column_stack([a, b, c]), alpha=0.01).directed_edges())
+    [(0, 2), (1, 2)]
     """
-    data = np.asarray(data, dtype=np.float64)
-    if data.ndim != 2:
-        raise ValueError(f"data must be 2D, got shape {data.shape}")
-
-    n_obs, n_vars = data.shape
-    if n_vars < 2:
-        raise ValueError("data must have at least 2 variables")
-    if n_obs < 10:
-        raise ValueError(f"Need at least 10 observations, got {n_obs}")
-
-    names = variable_names or [f"X{i}" for i in range(n_vars)]
-    if len(names) != n_vars:
-        raise ValueError(
-            f"variable_names length ({len(names)}) must match n_vars ({n_vars})"
-        )
-
-    max_ord = (
-        max_conditioning_set if max_conditioning_set is not None else n_vars - 2
-    )
-    max_ord = max(0, min(max_ord, n_vars - 2))
-
-    skeleton, sepsets = _learn_skeleton(
-        data, alpha=alpha, max_ord=max_ord, ci_method=ci_method
-    )
-    cpdag = _orient_pc(skeleton, sepsets, n_vars)
-
-    for i, name in enumerate(names):
-        cpdag.nodes[i]["name"] = name
-        skeleton.nodes[i]["name"] = name
-
-    return PCResult(
-        cpdag=cpdag,
-        skeleton=skeleton,
-        separating_sets=sepsets,
-        variable_names=names,
-        alpha=alpha,
-        n_obs=n_obs,
-    )
-
-
-def pc_timeseries_network(
-    X: Union[List[NDArray[np.float64]], NDArray[np.float64]],
-    max_lag: int = 2,
-    alpha: float = 0.05,
-    series_names: Optional[List[str]] = None,
-    allow_contemporaneous: bool = True,
-    ci_method: Literal["partial_correlation"] = "partial_correlation",
-) -> PCResult:
-    """
-    PC discovery on a lag-expanded multivariate time series panel.
-
-    Time-aware filtering removes edges that violate temporal ordering
-    (cause must not be more recent than effect).
-
-    Parameters
-    ----------
-    X : list of arrays or array (n_series, n_points)
-        Multivariate panel.
-    max_lag : int, default 2
-        Maximum lag order for variable expansion.
-    alpha : float, default 0.05
-        Significance level.
-    series_names : list of str, optional
-        Series labels.
-    allow_contemporaneous : bool, default True
-        Allow edges among variables at the same time slice.
-    ci_method : {"partial_correlation"}
-        Conditional independence test.
-
-    Returns
-    -------
-    PCResult
-        CPDAG over lagged variables.
-    """
-    data, names, _ = lagged_panel_matrix(X, max_lag=max_lag, series_names=series_names)
-    result = pc_algorithm(
-        data,
-        alpha=alpha,
-        variable_names=names,
-        ci_method=ci_method,
-    )
-    result = _filter_temporal_edges(result, allow_contemporaneous)
-    result.metadata["max_lag"] = max_lag
-    result.metadata["allow_contemporaneous"] = allow_contemporaneous
-    result.method = "pc_timeseries"
-    return result
-
-
-def _learn_skeleton(
-    data: NDArray[np.float64],
-    alpha: float,
-    max_ord: int,
-    ci_method: str,
-) -> Tuple[nx.Graph, Dict[Tuple[int, int], FrozenSet[int]]]:
+    data, names = _check(data, variable_names)
     n_vars = data.shape[1]
-    adj: Dict[int, Set[int]] = {i: set(range(n_vars)) - {i} for i in range(n_vars)}
-    sepsets: Dict[Tuple[int, int], FrozenSet[int]] = {}
-
-    for order in range(max_ord + 1):
-        removed_any = False
-        for x in range(n_vars):
-            neighbors = sorted(adj[x])
-            for y in neighbors:
-                if y not in adj[x]:
-                    continue
-                nbrs = sorted(adj[x] - {y})
-                if len(nbrs) < order:
-                    continue
-                for cond in combinations(nbrs, order):
-                    indep, _, _ = ci_test(
-                        data, x, y, cond, alpha=alpha, method=ci_method  # type: ignore[arg-type]
-                    )
-                    if indep:
-                        adj[x].discard(y)
-                        adj[y].discard(x)
-                        key = (min(x, y), max(x, y))
-                        sepsets[key] = frozenset(cond)
-                        removed_any = True
-                        break
-                if y not in adj[x]:
-                    break
-        if not removed_any:
-            break
-
-    skeleton = nx.Graph()
-    skeleton.add_nodes_from(range(n_vars))
-    for x in range(n_vars):
-        for y in adj[x]:
-            if x < y:
-                skeleton.add_edge(x, y)
-    return skeleton, sepsets
-
-
-def _orient_pc(
-    skeleton: nx.Graph,
-    sepsets: Dict[Tuple[int, int], FrozenSet[int]],
-    n_vars: int,
-) -> nx.DiGraph:
-    """Orient v-structures and apply Meek rules."""
-    # Undirected edges in a DiGraph (both directions, marked undirected)
-    cpdag = nx.DiGraph()
-    cpdag.add_nodes_from(range(n_vars))
-    for u, v in skeleton.edges():
-        cpdag.add_edge(u, v, edge_type="undirected")
-        cpdag.add_edge(v, u, edge_type="undirected")
-
-    # Rule 0: v-structures
-    for b in skeleton.nodes():
-        nbrs = list(skeleton.neighbors(b))
-        for a, c in combinations(nbrs, 2):
-            if skeleton.has_edge(a, c):
-                continue
-            key = (min(a, c), max(a, c))
-            sep = sepsets.get(key, frozenset())
-            if b not in sep:
-                _orient_collider(cpdag, a, b, c)
-
-    _meek_rules(cpdag)
-    return cpdag
-
-
-def _orient_collider(
-    cpdag: nx.DiGraph, a: int, b: int, c: int
-) -> None:
-    """Orient a -> b <- c."""
-    _set_directed(cpdag, a, b)
-    _set_directed(cpdag, c, b)
-
-
-def _set_directed(cpdag: nx.DiGraph, u: int, v: int) -> None:
-    """Set u -> v, removing reverse undirected arc if present."""
-    if cpdag.has_edge(v, u):
-        cpdag.remove_edge(v, u)
-    cpdag.add_edge(u, v, edge_type="directed")
-
-
-def _is_undirected(cpdag: nx.DiGraph, u: int, v: int) -> bool:
-    return (
-        cpdag.has_edge(u, v)
-        and cpdag.has_edge(v, u)
-        and cpdag[u][v].get("edge_type") == "undirected"
-    )
-
-
-def _meek_rules(cpdag: nx.DiGraph) -> None:
-    """Apply Meek orientation rules until fixed point."""
-    changed = True
-    while changed:
-        changed = False
-        nodes = list(cpdag.nodes())
-
-        # Rule 1: a — b -> c, a and c not adjacent => a -> b
-        for a in nodes:
-            for b in list(cpdag.predecessors(a)):
-                if not _is_undirected(cpdag, a, b):
-                    continue
-                for c in list(cpdag.successors(b)):
-                    if c == a:
-                        continue
-                    if _edge_type(cpdag, b, c) != "directed":
-                        continue
-                    if cpdag.has_edge(a, c) or cpdag.has_edge(c, a):
-                        continue
-                    _set_directed(cpdag, a, b)
-                    changed = True
-
-        # Rule 2: a -> b — c, a and c not adjacent => b -> c
-        for b in nodes:
-            for a in list(cpdag.predecessors(b)):
-                if _edge_type(cpdag, a, b) != "directed":
-                    continue
-                for c in list(cpdag.successors(b)):
-                    if c == a:
-                        continue
-                    if not _is_undirected(cpdag, b, c):
-                        continue
-                    if cpdag.has_edge(a, c) or cpdag.has_edge(c, a):
-                        continue
-                    _set_directed(cpdag, b, c)
-                    changed = True
-
-        # Rule 3: a — b — c, a -> c, b and c not adjacent => b -> c
-        for b in nodes:
-            for a in list(cpdag.predecessors(b)):
-                if not _is_undirected(cpdag, a, b):
-                    continue
-                for c in list(cpdag.successors(b)):
-                    if c == a:
-                        continue
-                    if not _is_undirected(cpdag, b, c):
-                        continue
-                    if _edge_type(cpdag, a, c) != "directed":
-                        continue
-                    if cpdag.has_edge(a, c) and cpdag.has_edge(c, a):
-                        continue
-                    _set_directed(cpdag, b, c)
-                    changed = True
-
-
-def _edge_type(cpdag: nx.DiGraph, u: int, v: int) -> str:
-    if not cpdag.has_edge(u, v):
-        return "none"
-    return str(cpdag[u][v].get("edge_type", "directed"))
-
-
-def _filter_temporal_edges(
-    result: PCResult,
-    allow_contemporaneous: bool,
-) -> PCResult:
-    """Remove edges that violate temporal ordering."""
-    names = result.variable_names
-    valid_pairs: Set[Tuple[int, int]] = set()
-    for u, v in result.skeleton.edges():
-        if is_temporally_valid_edge(
-            names[u], names[v], allow_contemporaneous=allow_contemporaneous
-        ):
-            valid_pairs.add((min(u, v), max(u, v)))
-
-    new_skeleton = nx.Graph()
-    new_skeleton.add_nodes_from(result.skeleton.nodes(data=True))
-    for u, v in valid_pairs:
-        new_skeleton.add_edge(u, v)
-
-    new_cpdag = nx.DiGraph()
-    new_cpdag.add_nodes_from(result.cpdag.nodes(data=True))
-    for u, v, data in result.cpdag.edges(data=True):
-        if (min(u, v), max(u, v)) in valid_pairs:
-            new_cpdag.add_edge(u, v, **data)
-
-    new_sepsets = {
-        key: val
-        for key, val in result.separating_sets.items()
-        if key in valid_pairs
-    }
-
-    return PCResult(
-        cpdag=new_cpdag,
-        skeleton=new_skeleton,
-        separating_sets=new_sepsets,
-        variable_names=result.variable_names,
-        alpha=result.alpha,
-        n_obs=result.n_obs,
-        method=result.method,
-        metadata=dict(result.metadata),
-    )
+    largest = n_vars - 2 if max_conditioning_set is None else max_conditioning_set
+    skeleton, separators = _learn_skeleton(n_vars, _tester(data, alpha), largest)
+    cpdag = _orient(skeleton, separators)
+    for graph in (skeleton, cpdag):
+        nx.set_node_attributes(graph, dict(enumerate(names)), "name")
+    return PCResult(cpdag, skeleton, separators, names, alpha, len(data))

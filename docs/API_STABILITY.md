@@ -42,8 +42,8 @@ Programmatic lists live in `ts2net.api_tiers` (`STABLE`, `EXPERIMENTAL`, `DEPREC
 
 - YAML pipeline (`PipelineConfig`, factory helpers)
 - SINDy dynamics (`fit_sindy`)
-- Causal analysis (`run_causal_analysis()`, transfer entropy, Granger, PC/FCI),
-  until its results have been checked the way the visibility graphs were
+- Causal analysis (`run_causal_analysis()`, `pcmci()`, `granger_causality()`,
+  `transfer_entropy_test()`, `pc_algorithm()`, `fci_algorithm()`), rewritten in 0.10
 - Multiplex graph helpers
 
 ## Builder contract

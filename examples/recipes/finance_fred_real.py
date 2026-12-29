@@ -41,7 +41,6 @@ def main() -> None:
     causal = run_causal_analysis(
         X,
         spec=CausalWorkflowSpec(
-            method="granger",
             max_lag=3,
             alpha=0.05,
             series_names=names,

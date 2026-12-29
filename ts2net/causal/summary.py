@@ -13,7 +13,13 @@ from numpy.typing import NDArray
 
 @dataclass
 class CausalEdgeResult:
-    """Single directed causal edge with evidence."""
+    """
+    One tested link.
+
+    ``weight`` is in bits per sample. ``p_adjusted`` accounts for the number of
+    links tested and decides ``significant``. ``adjusted`` says whether the other
+    series were held fixed.
+    """
 
     source: int
     target: int
@@ -24,21 +30,25 @@ class CausalEdgeResult:
     best_lag: int | None = None
     significant: bool = True
     adjusted: bool = False
-    ci_low: float | None = None
-    ci_high: float | None = None
+    p_adjusted: float | None = None
 
 
 @dataclass
 class CausalAnalysisResult:
-    """Full output of :func:`run_causal_analysis`."""
+    """
+    Outcome of :func:`run_causal_analysis`.
+
+    ``graph`` holds the significant links, ``edges`` every link tested, and
+    ``matrix[i, j]`` the adjusted p-value of the link from ``i`` to ``j``.
+    """
 
     graph: nx.DiGraph
     edges: list[CausalEdgeResult]
     matrix: NDArray[np.float64]
     metrics: dict[str, object]
     method: str
-    lag_by_pair: dict[tuple[int, int], int] = field(default_factory=dict)
     alpha: float = 0.05
+    correction: str | None = None
     adjusted: bool = False
     series_names: list[str] = field(default_factory=list)
 
@@ -78,14 +88,20 @@ def format_causal_report(
     h = "## " if markdown else ""
     bullet = "- "
 
-    lines.append(f"{h}Causal network analysis ({result.method})")
+    lines.append(f"{h}Directed dependence ({result.method})")
     lines.append(
         f"Nodes: {result.metrics.get('n_nodes', result.graph.number_of_nodes())}, "
         f"edges: {len(result.significant_edges())} significant "
-        f"(alpha={result.alpha})"
+        f"(alpha={result.alpha}, correction={result.correction})"
     )
-    if result.adjusted:
-        lines.append("Confounder adjustment: enabled")
+    lines.append(
+        "Each link holds given the past of all other series."
+        if result.adjusted
+        else "Series were compared two at a time, so a shared driver can appear "
+        "as a link."
+        if result.graph.number_of_nodes() > 2
+        else "A driver outside these two series can appear as a link."
+    )
     lines.append("")
 
     raw_emitters = result.metrics.get("top_emitters")
@@ -100,27 +116,27 @@ def format_causal_report(
         lines.append(f"{h}Network roles")
         if emitters:
             names = [_node_name(result, i) for i in emitters]
-            lines.append(f"{bullet}Top causal emitters: {', '.join(names)}")
+            lines.append(f"{bullet}Strongest sources: {', '.join(names)}")
         if receivers:
             names = [_node_name(result, i) for i in receivers]
-            lines.append(f"{bullet}Top causal receivers: {', '.join(names)}")
+            lines.append(f"{bullet}Strongest targets: {', '.join(names)}")
         lines.append("")
 
     sig = result.significant_edges()
     if sig:
-        lines.append(f"{h}Significant causal links")
+        lines.append(f"{h}Significant links")
         for edge in sorted(
             sig, key=lambda e: e.p_value if e.p_value is not None else 0.0
         ):
             lag_txt = f", lag={edge.best_lag}" if edge.best_lag is not None else ""
-            p_txt = f", p={edge.p_value:.4f}" if edge.p_value is not None else ""
-            adj_txt = " (confounder-adjusted)" if edge.adjusted else ""
+            p = edge.p_value if edge.p_adjusted is None else edge.p_adjusted
+            p_txt = "" if p is None else ", p<0.0001" if p < 1e-4 else f", p={p:.4f}"
             lines.append(
                 f"{bullet}{edge.source_name} → {edge.target_name}: "
-                f"strength={edge.weight:.4f}{p_txt}{lag_txt}{adj_txt}"
+                f"{edge.weight:.3f} bits{p_txt}{lag_txt}"
             )
     else:
-        lines.append("No significant causal edges detected at the chosen threshold.")
+        lines.append("No significant links.")
 
     lines.append("")
     return "\n".join(lines)

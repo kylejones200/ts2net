@@ -63,12 +63,10 @@
     {
       "id": "pcmci_lagged_driver",
       "method": "pcmci_lagged_coupling",
-      "citation": "Runge et al. (2019) — PCMCI-style lagged TE identifies directed coupling",
+      "citation": "Runge et al. (2019) Sci. Adv. 5, eaau4996 — PCMCI finds a chain without its shortcut",
       "params": {
         "n": 800,
-        "seed": 42,
-        "min_ratio": 2.0,
-        "bins": 8
+        "seed": 42
       }
     }
   ]

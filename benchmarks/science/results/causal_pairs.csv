@@ -1,0 +1,10 @@
+link,process,n,trials,granger,transfer_entropy,ccm
+none,unrelated AR(1) 0.5,400,300,0.077,0.04,0.06
+none,unrelated AR(1) 0.9,400,300,0.093,0.087,0.03
+none,"unrelated AR(1) 0.9, rounded",400,300,0.103,0.097,0.02
+none,unrelated AR(2) oscillations,400,300,0.067,0.057,0.05
+none,"AR(1), only the reverse link",400,300,0.053,0.03,1.0
+none,"logistic maps, no coupling",400,300,0.0,0.007,0.05
+present,linear link,400,300,0.997,0.263,0.09
+present,squared link,400,300,0.233,1.0,0.08
+present,"logistic maps, x drives y",400,300,1.0,1.0,1.0

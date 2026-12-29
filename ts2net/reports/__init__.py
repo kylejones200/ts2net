@@ -313,7 +313,7 @@ def _edge_from_causal(
     sig_label = "significant" if edge.significant else "not significant"
     reason = f"{sig_label} at alpha={alpha}"
     if edge.adjusted:
-        reason += "; confounder-adjusted"
+        reason += "; holds given the other series"
     return EdgeExplanation(
         source=edge.source_name,
         target=edge.target_name,
@@ -321,7 +321,7 @@ def _edge_from_causal(
         method=method,
         parameters={"alpha": alpha},
         lag=edge.best_lag,
-        p_value=edge.p_value,
+        p_value=edge.p_value if edge.p_adjusted is None else edge.p_adjusted,
         significant=edge.significant,
         reason=reason,
     )
@@ -494,18 +494,17 @@ def build_decision_package(
 
     if causal is not None:
         sig = causal.significant_edges()
-        evidence.append(
-            f"{len(sig)} significant causal edge(s) at alpha={causal.alpha}"
-        )
+        evidence.append(f"{len(sig)} significant link(s) at alpha={causal.alpha}")
         if sig:
-            e = sig[0]
+            e = max(sig, key=lambda edge: edge.weight)
+            p = e.p_value if e.p_adjusted is None else e.p_adjusted
             evidence.append(
-                f"Strongest link: {e.source_name} → {e.target_name} (p={e.p_value})"
+                f"Strongest link: {e.source_name} → {e.target_name} (p={p:.3g})"
             )
             next_actions.append("Validate top causal drivers against domain knowledge")
         else:
             next_actions.append(
-                "Collect longer series or relax alpha — no significant causal links"
+                "No significant links. Longer series would show weaker ones"
             )
         confidence.append(f"Causal method: {causal.method}, adjusted={causal.adjusted}")
 

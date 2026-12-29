@@ -1,14 +1,42 @@
-"""
-Conditional independence tests for constraint-based causal discovery.
-"""
+"""Conditional independence by partial correlation."""
 
 from __future__ import annotations
 
-from typing import Literal, Optional, Sequence, Tuple
+from collections.abc import Sequence
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy import stats
+
+
+def partial_correlation(
+    x: NDArray[np.float64],
+    y: NDArray[np.float64],
+    cond: NDArray[np.float64] | None = None,
+) -> tuple[float, float]:
+    """
+    Correlation of ``x`` and ``y`` with ``cond`` regressed out, and its p-value.
+
+    The p-value is exact for independent Gaussian samples. A variable that
+    ``cond`` explains completely has nothing left to correlate, and gives 0 and 1.
+    """
+    n = len(x)
+    pair = np.column_stack([x, y])
+    pair = pair - pair.mean(axis=0)
+    scale = np.sqrt((pair**2).sum(axis=0))
+    k = 0
+    if cond is not None and cond.shape[1]:
+        k = cond.shape[1]
+        design = cond - cond.mean(axis=0)
+        pair = pair - design @ np.linalg.lstsq(design, pair, rcond=None)[0]
+    left = np.sqrt((pair**2).sum(axis=0))
+    df = n - 2 - k
+    if df < 1 or (left <= 1e-8 * scale).any() or (scale == 0).any():
+        return 0.0, 1.0
+    r = float(np.clip(pair[:, 0] @ pair[:, 1] / (left[0] * left[1]), -1, 1))
+    if abs(r) == 1.0:
+        return r, 0.0
+    return r, float(2 * stats.t.sf(abs(r) * np.sqrt(df / (1 - r * r)), df))
 
 
 def partial_correlation_ci_test(
@@ -17,93 +45,12 @@ def partial_correlation_ci_test(
     y: int,
     cond: Sequence[int] = (),
     alpha: float = 0.05,
-) -> Tuple[bool, float, float]:
+) -> tuple[bool, float, float]:
     """
-    Test whether variables ``x`` and ``y`` are conditionally independent given ``cond``.
+    Are columns ``x`` and ``y`` of ``data`` independent given columns ``cond``?
 
-    Uses a Fisher z-transform on the partial correlation (Gaussian assumption).
-
-    Parameters
-    ----------
-    data : array (n_samples, n_vars)
-        Observations.
-    x, y : int
-        Column indices to test.
-    cond : sequence of int, default ()
-        Conditioning variable indices.
-    alpha : float, default 0.05
-        Significance level.
-
-    Returns
-    -------
-    independent : bool
-        True when the null (conditional independence) is not rejected.
-    p_value : float
-        Two-sided p-value.
-    partial_r : float
-        Estimated partial correlation.
+    Returns whether independence stands at level ``alpha``, the p-value, and the
+    partial correlation. It sees linear dependence only.
     """
-    cols = [x, y, *cond]
-    sub = np.asarray(data[:, cols], dtype=np.float64)
-    n, k = sub.shape
-    if n < k + 2:
-        return True, 1.0, 0.0
-
-    sub = sub - sub.mean(axis=0, keepdims=True)
-    std = sub.std(axis=0, ddof=1, keepdims=True)
-    std[std < 1e-12] = 1.0
-    sub = sub / std
-
-    cov = (sub.T @ sub) / (n - 1)
-    prec = np.linalg.pinv(cov)
-    d = np.diag(prec)
-    denom = np.sqrt(max(d[0] * d[1], 1e-12))
-    partial_r = float(-prec[0, 1] / denom)
-    partial_r = max(min(partial_r, 0.999999), -0.999999)
-
-    df = n - k
-    if df < 4:
-        return True, 1.0, partial_r
-
-    if abs(partial_r) >= 1.0:
-        return False, 0.0, partial_r
-
-    z = 0.5 * np.log((1 + partial_r) / (1 - partial_r))
-    se = 1.0 / np.sqrt(df)
-    z_stat = abs(z) / se
-    p_value = float(2 * stats.norm.sf(z_stat))
-    independent = p_value >= alpha
-    return independent, p_value, partial_r
-
-
-def ci_test(
-    data: NDArray[np.float64],
-    x: int,
-    y: int,
-    cond: Sequence[int] = (),
-    alpha: float = 0.05,
-    method: Literal["partial_correlation"] = "partial_correlation",
-) -> Tuple[bool, float, float]:
-    """
-    Dispatch conditional independence tests.
-
-    Parameters
-    ----------
-    data : array (n_samples, n_vars)
-        Observations.
-    x, y : int
-        Variables to test.
-    cond : sequence of int
-        Conditioning set.
-    alpha : float
-        Significance level.
-    method : {"partial_correlation"}, default "partial_correlation"
-        Test to use.
-
-    Returns
-    -------
-    independent, p_value, statistic
-    """
-    if method == "partial_correlation":
-        return partial_correlation_ci_test(data, x, y, cond, alpha=alpha)
-    raise ValueError(f"Unknown CI test method: {method}")
+    r, p = partial_correlation(data[:, x], data[:, y], data[:, list(cond)])
+    return p > alpha, p, r

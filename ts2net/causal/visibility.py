@@ -8,14 +8,13 @@ and time-arrow asymmetry in univariate time series.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, Literal, Optional
 
 import networkx as nx
 import numpy as np
 from numpy.typing import NDArray
 
-from ts2net.api import HVG
 from ts2net._validation import validate_series
+from ts2net.api import HVG
 
 
 @dataclass
@@ -42,9 +41,9 @@ class VisibilityAsymmetryResult:
     in_degrees: NDArray[np.float64]
     out_degrees: NDArray[np.float64]
     node_asymmetry: NDArray[np.float64]
-    stats: Dict[str, float]
+    stats: dict[str, float]
     method: str = "dhvg"
-    metadata: Dict[str, object] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
 
     def summary(self) -> str:
         """Plain-text summary of visibility asymmetry."""
@@ -61,7 +60,7 @@ class VisibilityAsymmetryResult:
 def directed_visibility_analysis(
     x: NDArray[np.float64],
     weighted: bool = False,
-    limit: Optional[int] = None,
+    limit: int | None = None,
     compare_reversed: bool = True,
 ) -> VisibilityAsymmetryResult:
     """
@@ -138,7 +137,7 @@ def directed_visibility_analysis(
 def visibility_irreversibility(
     x: NDArray[np.float64],
     weighted: bool = False,
-    limit: Optional[int] = None,
+    limit: int | None = None,
 ) -> float:
     """
     Scalar irreversibility score from a directed HVG.
@@ -166,7 +165,7 @@ def visibility_asymmetry_panel(
     X: NDArray[np.float64],
     axis: int = 0,
     **kwargs,
-) -> Dict[int, VisibilityAsymmetryResult]:
+) -> dict[int, VisibilityAsymmetryResult]:
     """
     Run directed visibility analysis on each series in a panel.
 
@@ -188,7 +187,7 @@ def visibility_asymmetry_panel(
     if X.ndim != 2:
         raise ValueError(f"X must be 2D, got shape {X.shape}")
 
-    results: Dict[int, VisibilityAsymmetryResult] = {}
+    results: dict[int, VisibilityAsymmetryResult] = {}
     for i in range(X.shape[axis]):
         series = np.take(X, i, axis=axis)
         results[i] = directed_visibility_analysis(series, **kwargs)

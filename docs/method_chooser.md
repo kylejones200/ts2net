@@ -7,7 +7,7 @@ Quick guide for picking a ts2net workflow. Start with the question, not the algo
 ```
 Multivariate panel?
 ├─ Yes → Need causal drivers?
-│        ├─ Yes → run_causal_analysis() (Granger or transfer entropy)
+│        ├─ Yes → run_causal_analysis() (PCMCI, or transfer entropy for nonlinear links)
 │        └─ No  → correlation_network() or similarity_network()
 └─ No  → Need how structure changes over time?
          ├─ Yes → run_dynamic_analysis() + build_decision_package()
@@ -26,7 +26,7 @@ Multivariate panel?
 | Symbolic dynamics | Transition / SAX | `TransitionNetwork()`, `sax_transition_network()` |
 | Pairwise coupling | Correlation | `correlation_network(X)` |
 | Analog finding | Similarity (DTW) | `similarity_network(X, method="dtw")` |
-| Causal drivers | Granger / TE | `run_causal_analysis(X)` |
+| Lagged drivers | PCMCI, Granger, transfer entropy | `run_causal_analysis(X)` |
 | Regime / drift | Rolling graphs | `run_dynamic_analysis(x)` |
 | Governing equations | SINDy | `fit_sindy(X, t)` |
 | Boss-ready summary | Reports | `build_graph_report(G)`, `build_decision_package(x)` |

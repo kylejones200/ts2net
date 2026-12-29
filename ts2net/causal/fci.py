@@ -1,376 +1,297 @@
-"""
-Fast Causal Inference (FCI) for discovery with latent confounders.
-
-Produces a Partial Ancestral Graph (PAG) with tail (-), arrowhead (>),
-and circle (o) endpoint marks.
-"""
+"""The FCI algorithm, for independent samples when common causes may be hidden."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections import deque
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from itertools import combinations
-from typing import Dict, FrozenSet, List, Literal, Optional, Set, Tuple, Union
+from typing import Any
 
 import networkx as nx
-import numpy as np
-from numpy.typing import NDArray
 
-from .ci_tests import ci_test
-from .lagged_panel import is_temporally_valid_edge, lagged_panel_matrix
-from .pc import _learn_skeleton
-
+from .pc import Independence, SepSets, _check, _learn_skeleton, _tester, _unshielded
 
 TAIL = "tail"
 ARROW = "arrow"
 CIRCLE = "circle"
 
+_LEFT = {TAIL: "-", ARROW: "<", CIRCLE: "o"}
+_RIGHT = {TAIL: "-", ARROW: ">", CIRCLE: "o"}
+
 
 @dataclass
 class FCIResult:
-    """Output of the FCI algorithm."""
+    """
+    Outcome of :func:`fci_algorithm`.
+
+    Attributes
+    ----------
+    pag : networkx.DiGraph
+        One edge per link, in arbitrary direction. Its attributes ``mark_u`` and
+        ``mark_v`` are the marks at its first and second node.
+
+        An ``"arrow"`` at a node says the node is not a cause of the other, a
+        ``"tail"`` that it is, a ``"circle"`` that the data do not tell. Arrows
+        at both ends mean a hidden common cause. ``edge_label`` draws the marks,
+        such as ``"o->"``.
+    skeleton : networkx.Graph
+    separating_sets : dict
+    """
 
     pag: nx.DiGraph
     skeleton: nx.Graph
-    separating_sets: Dict[Tuple[int, int], FrozenSet[int]]
-    variable_names: List[str]
+    separating_sets: SepSets
+    variable_names: list[str]
     alpha: float
     n_obs: int
-    method: str = "fci"
-    metadata: Dict[str, object] = field(default_factory=dict)
 
-    def to_networkx(self) -> nx.DiGraph:
-        """Return the PAG with endpoint marks on edges."""
-        return self.pag
+    def mark(self, u: int, v: int) -> str:
+        """The mark at ``v`` on the link between ``u`` and ``v``."""
+        if self.pag.has_edge(u, v):
+            return self.pag[u][v]["mark_v"]
+        return self.pag[v][u]["mark_u"]
+
+    def describe(self) -> list[str]:
+        """The links as text, such as ``"a o-> b"``."""
+        names = self.variable_names
+        return [
+            f"{names[u]} {label} {names[v]}"
+            for u, v, label in self.pag.edges(data="edge_label")
+        ]
+
+
+class _Marks:
+    """``at[u, v]`` is the mark at ``v`` on the link between ``u`` and ``v``."""
+
+    def __init__(self, graph: nx.Graph, separators: SepSets) -> None:
+        self.graph = graph
+        self.separators = separators
+        self.at = {end: CIRCLE for u, v in graph.edges for end in ((u, v), (v, u))}
+        for a, b, c in _unshielded(graph):
+            if b not in separators.get(frozenset((a, c)), frozenset()):
+                self.at[a, b] = self.at[c, b] = ARROW
+
+    def into(self, u: int, v: int) -> bool:
+        return self.at.get((u, v)) == ARROW
+
+    def causes(self, u: int, v: int) -> bool:
+        return self.at.get((u, v)) == ARROW and self.at[v, u] == TAIL
+
+    def could_cause(self, u: int, v: int) -> bool:
+        return (
+            self.graph.has_edge(u, v)
+            and self.at[u, v] != TAIL
+            and self.at[v, u] != ARROW
+        )
+
+    def possible_d_sep(self, x: int) -> set[int]:
+        """Nodes reached from ``x`` through colliders or triangles only."""
+        found: set[int] = set()
+        seen = {(x, n) for n in self.graph[x]}
+        queue = deque(seen)
+        while queue:
+            a, b = queue.popleft()
+            found.add(b)
+            for c in self.graph[b]:
+                if c in (a, x) or (b, c) in seen:
+                    continue
+                collider = self.into(a, b) and self.into(c, b)
+                if collider or self.graph.has_edge(a, c):
+                    seen.add((b, c))
+                    queue.append((b, c))
+        return found - {x}
+
+    def _uncovered_paths(self, a: int, c: int) -> Iterator[list[int]]:
+        """Paths ``a ... c`` that could run from cause to effect, unshielded."""
+        stack = [[a, n] for n in sorted(self.graph[a]) if self.could_cause(a, n)]
+        while stack:
+            path = stack.pop()
+            if path[-1] == c:
+                yield path
+                continue
+            for n in sorted(self.graph[path[-1]]):
+                if (
+                    n not in path
+                    and self.could_cause(path[-1], n)
+                    and not self.graph.has_edge(path[-2], n)
+                ):
+                    stack.append([*path, n])
+
+    def _discriminated(self, b: int, c: int) -> tuple[int, int] | None:
+        """
+        ``(d, a)`` if a discriminating path ``d ... a, b, c`` for ``b`` exists.
+
+        Every node between ``d`` and ``b`` is a collider on the path and a cause
+        of ``c``, and ``d`` is not linked to ``c``.
+        """
+        starts = [
+            a for a in self.graph[b] if a != c and self.into(b, a) and self.causes(a, c)
+        ]
+        for first in sorted(starts):
+            queue = deque([(first, frozenset((b, c, first)))])
+            while queue:
+                node, used = queue.popleft()
+                for d in sorted(self.graph[node]):
+                    if d in used or not self.into(d, node):
+                        continue
+                    if not self.graph.has_edge(d, c):
+                        return d, first
+                    if self.causes(d, c) and self.into(node, d):
+                        queue.append((d, used | {d}))
+        return None
+
+    def _set(self, u: int, v: int, mark: str) -> bool:
+        """Replace a circle. Marks already made stay."""
+        if self.at[u, v] != CIRCLE:
+            return False
+        self.at[u, v] = mark
+        return True
+
+    def propagate(self) -> None:
+        """Rules R1 to R4 and R8 to R10 of Zhang (2008), until nothing changes."""
+        changed = True
+        while changed:
+            changed = False
+            for b, c in sorted(self.at):
+                near_c = self.graph[c]
+                if self.at[c, b] == CIRCLE and any(
+                    a != c and self.into(a, b) and a not in near_c
+                    for a in self.graph[b]
+                ):  # R1
+                    changed |= self._set(c, b, TAIL)
+                    changed |= self._set(b, c, ARROW)
+                if self.at[b, c] == CIRCLE:
+                    if any(
+                        (self.causes(b, a) and self.into(a, c))
+                        or (self.into(b, a) and self.causes(a, c))
+                        for a in set(self.graph[b]) & set(near_c)
+                    ):  # R2
+                        changed |= self._set(b, c, ARROW)
+                    elif any(
+                        self.into(a, c)
+                        and self.into(d, c)
+                        and self.at[a, b] == CIRCLE
+                        and self.at[d, b] == CIRCLE
+                        and not self.graph.has_edge(a, d)
+                        for a, d in combinations(
+                            sorted(set(self.graph[b]) & set(near_c)), 2
+                        )
+                    ):  # R3
+                        changed |= self._set(b, c, ARROW)
+                if self.at[c, b] == CIRCLE:
+                    found = self._discriminated(b, c)
+                    if found is not None:  # R4
+                        d, a = found
+                        if b in self.separators.get(frozenset((d, c)), frozenset()):
+                            changed |= self._set(c, b, TAIL)
+                            changed |= self._set(b, c, ARROW)
+                        else:
+                            changed |= self._set(c, b, ARROW)
+                            changed |= self._set(b, c, ARROW)
+            if not changed:
+                changed = self._tails()
+
+    def _tails(self) -> bool:
+        changed = False
+        for a, c in sorted(self.at):
+            if not (self.into(a, c) and self.at[c, a] == CIRCLE):
+                continue
+            if any(
+                self.at[b, a] == TAIL and self.at[a, b] != TAIL and self.causes(b, c)
+                for b in set(self.graph[a]) & set(self.graph[c])
+            ):  # R8
+                changed |= self._set(c, a, TAIL)
+                continue
+            if any(
+                len(path) > 3 and not self.graph.has_edge(path[1], c)
+                for path in self._uncovered_paths(a, c)
+            ):  # R9
+                changed |= self._set(c, a, TAIL)
+                continue
+            parents = [b for b in sorted(self.graph[c]) if self.causes(b, c)]
+            if len(parents) < 2:
+                continue
+            first = {
+                b: {path[1] for path in self._uncovered_paths(a, b)} for b in parents
+            }
+            if any(
+                m != w and not self.graph.has_edge(m, w)
+                for b, d in combinations(parents, 2)
+                for m in first[b]
+                for w in first[d]
+            ):  # R10
+                changed |= self._set(c, a, TAIL)
+        return changed
+
+
+def _fci(
+    n_vars: int, independent: Independence, largest: int
+) -> tuple[nx.Graph, SepSets, _Marks]:
+    graph, separators = _learn_skeleton(n_vars, independent, largest)
+    # With hidden causes, two variables may be separated only by some that are
+    # not next to either.
+    marks = _Marks(graph, separators)
+    reach = {v: marks.possible_d_sep(v) for v in graph}
+    for x, y in sorted(graph.edges):
+        tried = set()
+        for side in (reach[x] - {y}, reach[y] - {x}):
+            for size in range(1, min(len(side), largest) + 1):
+                for cond in combinations(sorted(side), size):
+                    if cond in tried or not graph.has_edge(x, y):
+                        continue
+                    tried.add(cond)
+                    if independent(x, y, cond):
+                        graph.remove_edge(x, y)
+                        separators[frozenset((x, y))] = frozenset(cond)
+    marks = _Marks(graph, separators)
+    marks.propagate()
+    return graph, separators, marks
 
 
 def fci_algorithm(
-    data: NDArray[np.float64],
+    data: Any,
     alpha: float = 0.05,
-    variable_names: Optional[List[str]] = None,
-    max_conditioning_set: Optional[int] = None,
-    ci_method: Literal["partial_correlation"] = "partial_correlation",
+    variable_names: Sequence[str] | None = None,
+    max_conditioning_set: int | None = None,
 ) -> FCIResult:
     """
-    Run the FCI algorithm with partial-correlation CI tests.
-
-    FCI extends PC by representing possible latent confounders with
-    circle marks and bidirected arrows in the output PAG.
+    Causal structure when common causes may be hidden (Spirtes et al. 2000).
 
     Parameters
     ----------
-    data : array (n_samples, n_vars)
-        Observations.
+    data : array (n_samples, n_variables)
+        Independent rows, not a time series.
     alpha : float, default 0.05
-        Significance level.
+        Level of each independence test.
     variable_names : list of str, optional
-        Variable labels.
     max_conditioning_set : int, optional
-        Maximum conditioning set size.
-    ci_method : {"partial_correlation"}
-        Conditional independence test.
+        Largest number of variables to condition on. No limit by default, which
+        is slow beyond about ten densely linked variables.
 
-    Returns
-    -------
-    FCIResult
-        Partial ancestral graph and separating sets.
+    Notes
+    -----
+    Makes the assumptions of :func:`pc_algorithm` except that common causes may
+    be missing. Samples must not have been selected by a variable that others
+    influence. Rules for that case (R5 to R7) are left out.
 
-    Examples
-    --------
-    >>> import numpy as np
-    >>> rng = np.random.default_rng(1)
-    >>> lat = rng.standard_normal(1000)
-    >>> x = lat + 0.1 * rng.standard_normal(1000)
-    >>> y = lat + 0.1 * rng.standard_normal(1000)
-    >>> result = fci_algorithm(np.column_stack([x, y]), alpha=0.05)
-    >>> result.pag.number_of_edges() >= 1
-    True
-    """
-    data = np.asarray(data, dtype=np.float64)
-    if data.ndim != 2:
-        raise ValueError(f"data must be 2D, got shape {data.shape}")
-
-    n_obs, n_vars = data.shape
-    if n_vars < 2:
-        raise ValueError("data must have at least 2 variables")
-    if n_obs < 10:
-        raise ValueError(f"Need at least 10 observations, got {n_obs}")
-
-    names = variable_names or [f"X{i}" for i in range(n_vars)]
-    if len(names) != n_vars:
-        raise ValueError(
-            f"variable_names length ({len(names)}) must match n_vars ({n_vars})"
-        )
-
-    max_ord = (
-        max_conditioning_set if max_conditioning_set is not None else n_vars - 2
-    )
-    max_ord = max(0, min(max_ord, n_vars - 2))
-
-    skeleton, sepsets = _learn_skeleton(
-        data, alpha=alpha, max_ord=max_ord, ci_method=ci_method
-    )
-    marks = _initialize_circle_graph(n_vars, skeleton)
-    marks = _fci_orient_colliders(marks, skeleton, sepsets)
-    marks = _fci_propagation_rules(marks)
-    pag = _marks_to_pag(marks, names)
-
-    return FCIResult(
-        pag=pag,
-        skeleton=skeleton,
-        separating_sets=sepsets,
-        variable_names=names,
-        alpha=alpha,
-        n_obs=n_obs,
-    )
-
-
-def fci_timeseries_network(
-    X: Union[List[NDArray[np.float64]], NDArray[np.float64]],
-    max_lag: int = 2,
-    alpha: float = 0.05,
-    series_names: Optional[List[str]] = None,
-    allow_contemporaneous: bool = True,
-    ci_method: Literal["partial_correlation"] = "partial_correlation",
-) -> FCIResult:
-    """
-    FCI discovery on a lag-expanded multivariate time series panel.
-
-    Parameters
+    References
     ----------
-    X : list of arrays or array (n_series, n_points)
-        Multivariate panel.
-    max_lag : int, default 2
-        Maximum lag order.
-    alpha : float, default 0.05
-        Significance level.
-    series_names : list of str, optional
-        Series labels.
-    allow_contemporaneous : bool, default True
-        Allow contemporaneous edges.
-    ci_method : {"partial_correlation"}
-        CI test.
+    Spirtes, P., Glymour, C., & Scheines, R. (2000). *Causation, Prediction, and
+    Search* (2nd ed.). MIT Press.
 
-    Returns
-    -------
-    FCIResult
-        PAG over lagged variables.
+    Zhang, J. (2008). *Artificial Intelligence*, 172, 1873-1896.
+    https://doi.org/10.1016/j.artint.2008.08.001
     """
-    data, names, _ = lagged_panel_matrix(X, max_lag=max_lag, series_names=series_names)
-    result = fci_algorithm(
-        data,
-        alpha=alpha,
-        variable_names=names,
-        ci_method=ci_method,
-    )
-    result = _filter_temporal_pag(result, allow_contemporaneous)
-    result.metadata["max_lag"] = max_lag
-    result.metadata["allow_contemporaneous"] = allow_contemporaneous
-    result.method = "fci_timeseries"
-    return result
-
-
-def _initialize_circle_graph(
-    n_vars: int,
-    skeleton: nx.Graph,
-) -> Dict[Tuple[int, int], str]:
-    """Circle marks on both endpoints for each skeleton edge."""
-    marks: Dict[Tuple[int, int], str] = {}
-    for u, v in skeleton.edges():
-        marks[(u, v)] = CIRCLE
-        marks[(v, u)] = CIRCLE
-    return marks
-
-
-def _fci_orient_colliders(
-    marks: Dict[Tuple[int, int], str],
-    skeleton: nx.Graph,
-    sepsets: Dict[Tuple[int, int], FrozenSet[int]],
-) -> Dict[Tuple[int, int], str]:
-    """R0: orient definite colliders a -> c <- b."""
-    marks = dict(marks)
-    for c in skeleton.nodes():
-        nbrs = list(skeleton.neighbors(c))
-        for a, b in combinations(nbrs, 2):
-            if skeleton.has_edge(a, b):
-                continue
-            key = (min(a, b), max(a, b))
-            sep = sepsets.get(key, frozenset())
-            if c not in sep:
-                marks[(a, c)] = ARROW
-                marks[(c, a)] = TAIL
-                marks[(b, c)] = ARROW
-                marks[(c, b)] = TAIL
-    return marks
-
-
-def _fci_propagation_rules(
-    marks: Dict[Tuple[int, int], str],
-) -> Dict[Tuple[int, int], str]:
-    """Apply FCI rules R1-R3 (circle removal and tail propagation)."""
-    marks = dict(marks)
-    nodes = _nodes_from_marks(marks)
-    changed = True
-    while changed:
-        changed = False
-
-        # R1: a o-> c, a and b adjacent, b o—c, b and c not adjacent => b o-> c
-        for a in nodes:
-            for c in nodes:
-                if a == c or marks.get((a, c)) != ARROW:
-                    continue
-                if marks.get((c, a)) != CIRCLE:
-                    continue
-                for b in nodes:
-                    if b in (a, c):
-                        continue
-                    if not _adjacent_marks(marks, a, b):
-                        continue
-                    if marks.get((b, c)) != CIRCLE or marks.get((c, b)) != CIRCLE:
-                        continue
-                    if _adjacent_marks(marks, b, c):
-                        continue
-                    marks[(b, c)] = ARROW
-                    marks[(c, b)] = TAIL
-                    changed = True
-
-        # R2: a -> c o—b, a and b not adjacent => c o—b becomes c -> b
-        for c in nodes:
-            for b in nodes:
-                if c == b:
-                    continue
-                if marks.get((c, b)) != CIRCLE or marks.get((b, c)) != CIRCLE:
-                    continue
-                for a in nodes:
-                    if a in (b, c):
-                        continue
-                    if marks.get((a, c)) != ARROW or marks.get((c, a)) != TAIL:
-                        continue
-                    if _adjacent_marks(marks, a, b):
-                        continue
-                    marks[(c, b)] = ARROW
-                    marks[(b, c)] = TAIL
-                    changed = True
-
-        # R3: a o—b o-> c, a and c not adjacent => a o-> c
-        for b in nodes:
-            for c in nodes:
-                if b == c or marks.get((b, c)) != ARROW:
-                    continue
-                if marks.get((c, b)) != CIRCLE:
-                    continue
-                for a in nodes:
-                    if a in (b, c):
-                        continue
-                    if marks.get((a, b)) != CIRCLE or marks.get((b, a)) != CIRCLE:
-                        continue
-                    if _adjacent_marks(marks, a, c):
-                        continue
-                    marks[(a, c)] = ARROW
-                    marks[(c, a)] = TAIL
-                    changed = True
-
-        # R4: if a o—b and all marks at b are tails or arrows (no circle at b
-        # toward any neighbor), convert remaining o— to directed tails/arrows
-        for a in nodes:
-            for b in nodes:
-                if a == b:
-                    continue
-                if marks.get((a, b)) != CIRCLE or marks.get((b, a)) != CIRCLE:
-                    continue
-                if _has_circle_at_node(marks, b):
-                    continue
-                marks[(a, b)] = TAIL
-                marks[(b, a)] = ARROW
-                changed = True
-
-    return marks
-
-
-def _nodes_from_marks(marks: Dict[Tuple[int, int], str]) -> Set[int]:
-    nodes: Set[int] = set()
-    for u, v in marks:
-        nodes.add(u)
-        nodes.add(v)
-    return nodes
-
-
-def _adjacent_marks(marks: Dict[Tuple[int, int], str], u: int, v: int) -> bool:
-    return (u, v) in marks or (v, u) in marks
-
-
-def _has_circle_at_node(marks: Dict[Tuple[int, int], str], node: int) -> bool:
-    for (u, v), mark in marks.items():
-        if u == node and mark == CIRCLE:
-            return True
-    return False
-
-
-def _marks_to_pag(
-    marks: Dict[Tuple[int, int], str],
-    names: List[str],
-) -> nx.DiGraph:
-    """Convert endpoint marks to a directed graph with mark attributes."""
+    data, names = _check(data, variable_names)
+    n_vars = data.shape[1]
+    largest = n_vars - 2 if max_conditioning_set is None else max_conditioning_set
+    skeleton, separators, marks = _fci(n_vars, _tester(data, alpha), largest)
     pag = nx.DiGraph()
-    for i, name in enumerate(names):
-        pag.add_node(i, name=name)
-
-    seen: Set[Tuple[int, int]] = set()
-    for (u, v), mark_uv in marks.items():
-        if (min(u, v), max(u, v)) in seen:
-            continue
-        if not marks.get((v, u)):
-            continue
-        seen.add((min(u, v), max(u, v)))
-        pag.add_edge(
-            u,
-            v,
-            mark_u=mark_uv,
-            mark_v=marks[(v, u)],
-            edge_label=_edge_label(mark_uv, marks[(v, u)]),
-        )
-    return pag
-
-
-def _edge_label(mark_uv: str, mark_vu: str) -> str:
-    """Human-readable PAG edge label from u's mark at v and v's mark at u."""
-    sym = {TAIL: "-", ARROW: ">", CIRCLE: "o"}
-    return f"{sym.get(mark_vu, '?')}{sym.get(mark_uv, '?')}"
-
-
-def _filter_temporal_pag(
-    result: FCIResult,
-    allow_contemporaneous: bool,
-) -> FCIResult:
-    names = result.variable_names
-    valid: Set[Tuple[int, int]] = set()
-    for u, v in result.skeleton.edges():
-        if is_temporally_valid_edge(
-            names[u], names[v], allow_contemporaneous=allow_contemporaneous
-        ):
-            valid.add((min(u, v), max(u, v)))
-
-    new_skeleton = nx.Graph()
-    new_skeleton.add_nodes_from(result.skeleton.nodes(data=True))
-    for u, v in valid:
-        new_skeleton.add_edge(u, v)
-
-    new_pag = nx.DiGraph()
-    new_pag.add_nodes_from(result.pag.nodes(data=True))
-    for u, v, data in result.pag.edges(data=True):
-        if (min(u, v), max(u, v)) in valid:
-            new_pag.add_edge(u, v, **data)
-
-    new_sepsets = {
-        k: v for k, v in result.separating_sets.items() if k in valid
-    }
-
-    return FCIResult(
-        pag=new_pag,
-        skeleton=new_skeleton,
-        separating_sets=new_sepsets,
-        variable_names=result.variable_names,
-        alpha=result.alpha,
-        n_obs=result.n_obs,
-        method=result.method,
-        metadata=dict(result.metadata),
-    )
+    pag.add_nodes_from((i, {"name": name}) for i, name in enumerate(names))
+    nx.set_node_attributes(skeleton, dict(enumerate(names)), "name")
+    for u, v in sorted(skeleton.edges):
+        at_u, at_v = marks.at[v, u], marks.at[u, v]
+        label = f"{_LEFT[at_u]}-{_RIGHT[at_v]}"
+        pag.add_edge(u, v, mark_u=at_u, mark_v=at_v, edge_label=label)
+    return FCIResult(pag, skeleton, separators, names, alpha, len(data))

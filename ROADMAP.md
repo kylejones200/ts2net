@@ -220,7 +220,7 @@ Visibility, recurrence, transition, correlation, similarity, causal, event, dyna
 <details>
 <summary>Horizon 3 — Causal Intelligence (v0.5 complete)</summary>
 
-Transfer entropy, Granger, lag search, confounders, `run_causal_analysis()`, PC/FCI adapters. Intervention simulation remains PLANNED.
+Rewritten in 0.10. PCMCI, Granger, transfer entropy, `run_causal_analysis()`, PC and FCI. Intervention simulation remains PLANNED.
 
 </details>
 

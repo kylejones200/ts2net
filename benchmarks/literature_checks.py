@@ -167,45 +167,25 @@ def _check_rqa_periodic_det(params: dict[str, Any]) -> FixtureResult:
 
 
 def _check_pcmci_lagged_coupling(params: dict[str, Any]) -> FixtureResult:
-    from ts2net.causal.time_lagged import time_lagged_causality_network
+    """A chain x -> y -> z must be found without the shortcut x -> z."""
+    from ts2net.causal import pcmci
 
     n = int(params.get("n", 800))
-    seed = int(params.get("seed", 42))
-    min_ratio = float(params.get("min_ratio", 2.0))
-    bins = int(params.get("bins", 8))
-
-    rng = np.random.default_rng(seed)
-    x = rng.standard_normal(n)
-    y = np.zeros(n, dtype=np.float64)
+    rng = np.random.default_rng(int(params.get("seed", 42)))
+    noise = rng.standard_normal((3, n))
+    x, y, z = noise.copy()
     for t in range(1, n):
-        y[t] = 0.7 * x[t - 1] + 0.1 * rng.standard_normal()
-
-    results = time_lagged_causality_network(
-        [x, y],
-        lags=[1, 2],
-        method="transfer_entropy",
-        combine="per_lag",
-        bins=bins,
-    )
-    te_01_lag1 = float(results[1][1][0, 1])
-    te_10_lag1 = float(results[1][1][1, 0])
-    te_01_lag2 = float(results[2][1][0, 1])
-    ratio = te_01_lag1 / max(te_10_lag1, 1e-12)
-    passed = ratio >= min_ratio and te_01_lag1 > te_01_lag2
+        x[t] += 0.7 * x[t - 1]
+        y[t] += 0.7 * y[t - 1] + 0.5 * x[t - 1]
+        z[t] += 0.7 * z[t - 1] + 0.5 * y[t - 1]
+    links = pcmci([x, y, z], max_lag=2, alpha=0.01).links()
+    expected = [(0, 1, 1), (1, 2, 1)]
     return FixtureResult(
         id="",
         method="pcmci_lagged_coupling",
-        passed=passed,
-        message=(
-            f"TE(0→1|lag1)/TE(1→0|lag1)={ratio:.2f}, "
-            f"lag1={te_01_lag1:.3f} > lag2={te_01_lag2:.3f}"
-        ),
-        observed={
-            "te_01_lag1": te_01_lag1,
-            "te_10_lag1": te_10_lag1,
-            "te_01_lag2": te_01_lag2,
-            "ratio": ratio,
-        },
+        passed=links == expected,
+        message=f"links={links} (expected {expected})",
+        observed={"links": links},
     )
 
 

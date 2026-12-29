@@ -30,7 +30,7 @@ def main() -> None:
 
     causal = run_causal_analysis(
         X,
-        spec=CausalWorkflowSpec(method="granger", max_lag=3, series_names=names),
+        spec=CausalWorkflowSpec(max_lag=3, series_names=names),
     )
     pkg = build_decision_package(
         b,

@@ -1,377 +1,192 @@
-"""
-End-to-end causal network workflow.
-
-Orchestrates lag search, confidence estimation, confounder adjustment,
-network construction, and summary reporting.
-"""
+"""Causal analysis of a panel of series, with a report."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Dict, List, Literal, Optional, Tuple, Union
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from typing import Any, Literal
 
 import networkx as nx
 import numpy as np
-from numpy.typing import NDArray
 
-from .confidence import te_bootstrap_ci, te_permutation_test
-from .confounders import conditional_te_network, partial_granger_causality
+from ._panel import adjust_p_values, as_panel, ordered_pairs
 from .granger import granger_causality
-from .lag_search import search_granger_lag, search_te_lag
 from .metrics import causal_network_metrics
+from .pcmci import pcmci
 from .summary import CausalAnalysisResult, CausalEdgeResult
-from ._parallel import pairwise_parallel
+from .transfer_entropy import transfer_entropy_test
 
 
 @dataclass
 class CausalWorkflowSpec:
-    """Configuration for :func:`run_causal_analysis`."""
+    """
+    Settings of :func:`run_causal_analysis`.
 
-    method: Literal["granger", "transfer_entropy"] = "granger"
+    Attributes
+    ----------
+    method : {"pcmci", "granger", "transfer_entropy"}
+        ``"pcmci"`` and ``"granger"`` see linear dependence. PCMCI keeps its
+        error rate with strong autocorrelation and many series, where Granger
+        tests reject too often, and finds the lag more reliably.
+        ``"transfer_entropy"`` sees nonlinear dependence, but only pair by pair.
+    max_lag : int
+        Largest lag, in samples.
+    alpha : float
+        Level for reporting a link, after ``correction``.
+    correction : {"fdr_bh", "holm", None}
+        Adjustment for the number of links tested.
+    adjust_confounders : bool, optional
+        Whether a link must hold given the past of all other series. By default
+        it must, except for transfer entropy, which cannot do it.
+    n_permutations : int, optional
+        For transfer entropy. By default enough that a single link can pass
+        ``correction``, and at least 199.
+    n_jobs : int
+        Threads. -1 uses every core.
+    series_names : list of str, optional
+    seed : int
+        For transfer entropy.
+    """
+
+    method: Literal["pcmci", "granger", "transfer_entropy"] = "pcmci"
     max_lag: int = 5
-    lag_search: bool = True
-    te_lags: Optional[List[int]] = None
     alpha: float = 0.05
-    adjust_confounders: bool = False
-    n_permutations: int = 99
-    bootstrap_ci: bool = False
-    n_bootstrap: int = 100
-    bins: int = 10
-    te_threshold: Optional[float] = None
-    granger_method: Literal["linear", "nonlinear"] = "linear"
+    correction: str | None = "fdr_bh"
+    adjust_confounders: bool | None = None
+    n_permutations: int | None = None
     n_jobs: int = 1
-    series_names: Optional[List[str]] = None
+    series_names: Sequence[str] | None = None
+    seed: int = 0
 
 
 def run_causal_analysis(
-    X: Union[List[NDArray[np.float64]], NDArray[np.float64]],
-    spec: Optional[CausalWorkflowSpec] = None,
-    **kwargs,
+    X: Any, spec: CausalWorkflowSpec | None = None, **settings: Any
 ) -> CausalAnalysisResult:
     """
-    Run a full causal network workflow on a multivariate time series panel.
-
-    Steps:
-    1. Optional lag search per edge (Granger AIC/p-value or TE maximum)
-    2. Pairwise causal tests with significance / permutation confidence
-    3. Optional confounder adjustment (partial Granger or conditional TE)
-    4. Network construction and topology metrics
-    5. Plain-language summary via :meth:`CausalAnalysisResult.summary`
+    Test every ordered pair of series and report the links that hold.
 
     Parameters
     ----------
-    X : list of arrays or array (n_series, n_points)
-        Multivariate time series panel.
+    X : array (n_series, n_points) or list of arrays
+        Stationary series on a common clock. Difference or detrend first if
+        they wander.
     spec : CausalWorkflowSpec, optional
-        Workflow configuration. Extra ``**kwargs`` override spec fields.
-    **kwargs
-        Override any ``CausalWorkflowSpec`` field by name.
+    **settings
+        Fields of :class:`CausalWorkflowSpec`, which take precedence over
+        ``spec``.
 
     Returns
     -------
     CausalAnalysisResult
-        Graph, edge table, matrices, metrics, and report helpers.
+
+    Notes
+    -----
+    A link means that the past of one series improves the prediction of another
+    given what else was included. It is causal only if every common cause is in
+    the panel. ``weight`` is that improvement in bits per sample for every
+    method, on the assumption of Gaussian data for the two linear ones.
 
     Examples
     --------
     >>> import numpy as np
+    >>> from ts2net.causal import run_causal_analysis
     >>> rng = np.random.default_rng(0)
-    >>> x1 = rng.standard_normal(400)
-    >>> x2 = np.concatenate([[0], 0.6 * x1[:-1] + 0.05 * rng.standard_normal(399)])
-    >>> result = run_causal_analysis([x1, x2], method="granger", lag_search=True)
-    >>> print(result.summary())
+    >>> a = rng.standard_normal(500)
+    >>> b = np.r_[0, 0.6 * a[:-1]] + rng.standard_normal(500)
+    >>> found = run_causal_analysis([a, b], series_names=["a", "b"])
+    >>> [(e.source_name, e.target_name, e.best_lag) for e in found.significant_edges()]
+    [('a', 'b', 1)]
     """
-    if spec is None:
-        spec = CausalWorkflowSpec(**kwargs)
-    else:
-        for key, val in kwargs.items():
-            if hasattr(spec, key):
-                setattr(spec, key, val)
-
-    X, names = _normalize_panel(X, spec.series_names)
-    n_series = len(X)
+    spec = replace(spec or CausalWorkflowSpec(), **settings)
+    panel, names = as_panel(X, spec.series_names)
+    n_series = len(panel)
+    adjust = spec.adjust_confounders
+    if adjust is None:
+        adjust = spec.method != "transfer_entropy" and n_series > 2
 
     if spec.method == "granger":
-        return _run_granger_workflow(X, names, spec)
-    if spec.method == "transfer_entropy":
-        return _run_te_workflow(X, names, spec)
-    raise ValueError(
-        f"Unknown method: {spec.method}. Use 'granger' or 'transfer_entropy'"
-    )
 
+        def test(i: int, j: int) -> tuple[float, float, int]:
+            rest = [panel[k] for k in range(n_series) if k not in (i, j)]
+            out = granger_causality(
+                panel[i], panel[j], spec.max_lag, controls=rest if adjust else ()
+            )
+            return out["p_value"], out["bits"], int(out["best_lag"])
 
-def _run_granger_workflow(
-    X: List[NDArray[np.float64]],
-    names: List[str],
-    spec: CausalWorkflowSpec,
-) -> CausalAnalysisResult:
-    n_series = len(X)
-    lag_by_pair: Dict[Tuple[int, int], int] = {}
-    edges: List[CausalEdgeResult] = []
+    elif spec.method == "transfer_entropy":
+        if adjust:
+            raise ValueError(
+                "transfer entropy cannot adjust for the rest of a panel. Use "
+                "method='pcmci', or transfer_entropy_test with one or two controls"
+            )
+        n_tests = n_series * (n_series - 1) if spec.correction else 1
+        draws = spec.n_permutations or max(199, int(np.ceil(2 * n_tests / spec.alpha)))
 
-    if spec.adjust_confounders:
-        pair_results = _partial_granger_panel(X, spec, lag_by_pair)
-    elif spec.lag_search:
-        pair_results = _granger_with_lag_search(X, spec, lag_by_pair)
+        def test(i: int, j: int) -> tuple[float, float, int]:
+            out = transfer_entropy_test(
+                panel[i],
+                panel[j],
+                range(1, spec.max_lag + 1),
+                n_permutations=draws,
+                seed=spec.seed,
+            )
+            return out["p_value"], out["te"], int(out["best_lag"])
+
+    elif spec.method == "pcmci":
+        if not adjust and n_series > 2:
+            raise ValueError("method='pcmci' always adjusts for the other series")
+        found = pcmci(panel, spec.max_lag, spec.alpha, correction=None)
+
+        def test(i: int, j: int) -> tuple[float, float, int]:
+            # Bonferroni over the lags of this pair.
+            lag = int(np.argmin(found.p_value[i, j]))
+            p = min(1.0, float(found.p_value[i, j, lag]) * spec.max_lag)
+            r2 = min(float(found.partial_correlation[i, j, lag]) ** 2, 1 - 1e-15)
+            return p, float(-0.5 * np.log2(1 - r2)), lag + 1
+
     else:
-        pair_results = _granger_fixed_lag(X, spec)
+        raise ValueError(
+            "method must be 'granger', 'pcmci' or 'transfer_entropy', "
+            f"got {spec.method!r}"
+        )
 
-    p_matrix = np.ones((n_series, n_series))
-    G = nx.DiGraph()
-    G.add_nodes_from(range(n_series))
-    for i, name in enumerate(names):
-        G.nodes[i]["name"] = name
-
-    for (i, j), result in pair_results.items():
-        p_val = result["p_value"]
-        p_matrix[i, j] = p_val
-        sig = p_val < spec.alpha
-        weight = 1.0 - p_val if sig else 0.0
-        best_lag = int(result.get("best_lag", spec.max_lag))
-
+    results = ordered_pairs(n_series, test, spec.n_jobs)
+    adjusted = adjust_p_values(
+        np.array([p for p, _, _ in results.values()]), spec.correction
+    )
+    graph = nx.DiGraph()
+    graph.add_nodes_from((i, {"name": name}) for i, name in enumerate(names))
+    matrix = np.ones((n_series, n_series))
+    edges = []
+    for ((i, j), (p, bits, lag)), q in zip(results.items(), adjusted, strict=True):
+        matrix[i, j] = q
+        real = bool(q <= spec.alpha)
         edges.append(
             CausalEdgeResult(
                 source=i,
                 target=j,
                 source_name=names[i],
                 target_name=names[j],
-                weight=weight,
-                p_value=p_val,
-                best_lag=best_lag,
-                significant=sig,
-                adjusted=spec.adjust_confounders,
+                weight=bits,
+                p_value=p,
+                p_adjusted=float(q),
+                best_lag=lag,
+                significant=real,
+                adjusted=bool(adjust),
             )
         )
-        if sig:
-            G.add_edge(
-                i,
-                j,
-                weight=weight,
-                p_value=p_val,
-                best_lag=best_lag,
-                adjusted=spec.adjust_confounders,
-            )
+        if real:
+            graph.add_edge(i, j, weight=bits, p_value=p, p_adjusted=float(q), lag=lag)
 
-    metrics = causal_network_metrics(G)
-    metrics["alpha"] = spec.alpha
-    metrics["method"] = "granger"
-    metrics["lag_search"] = spec.lag_search
-
+    metrics: dict[str, object] = dict(causal_network_metrics(graph))
     return CausalAnalysisResult(
-        graph=G,
+        graph=graph,
         edges=edges,
-        matrix=p_matrix,
+        matrix=matrix,
         metrics=metrics,
-        method="granger",
-        lag_by_pair=lag_by_pair,
+        method=spec.method,
         alpha=spec.alpha,
-        adjusted=spec.adjust_confounders,
+        correction=spec.correction,
+        adjusted=bool(adjust),
         series_names=names,
     )
-
-
-def _run_te_workflow(
-    X: List[NDArray[np.float64]],
-    names: List[str],
-    spec: CausalWorkflowSpec,
-) -> CausalAnalysisResult:
-    n_series = len(X)
-    lag_by_pair: Dict[Tuple[int, int], int] = {}
-    edges: List[CausalEdgeResult] = []
-
-    if spec.adjust_confounders:
-        G, te_matrix, net_stats = conditional_te_network(
-            X,
-            lag=1,
-            bins=spec.bins,
-            threshold=spec.te_threshold,
-            series_names=names,
-            n_jobs=spec.n_jobs,
-        )
-        # Per-edge permutation tests on conditional TE
-        for i, j in G.edges():
-            lag = 1
-            lag_by_pair[(i, j)] = lag
-            others = [X[k] for k in range(n_series) if k not in (i, j)]
-            z = np.mean(others, axis=0) if others else np.zeros_like(X[i])
-            from .transfer_entropy import conditional_transfer_entropy
-
-            te_val = conditional_transfer_entropy(X[i], X[j], z, lag=lag, bins=spec.bins)
-            perm = te_permutation_test(
-                X[i], X[j], lag=lag, bins=spec.bins,
-                n_permutations=spec.n_permutations,
-            )
-            sig = perm["p_value"] < spec.alpha
-            edges.append(
-                CausalEdgeResult(
-                    source=i, target=j,
-                    source_name=names[i], target_name=names[j],
-                    weight=te_val, p_value=perm["p_value"],
-                    best_lag=lag, significant=sig, adjusted=True,
-                )
-            )
-        for i in range(n_series):
-            for j in range(n_series):
-                if i != j and not any(e.source == i and e.target == j for e in edges):
-                    edges.append(
-                        CausalEdgeResult(
-                            source=i, target=j,
-                            source_name=names[i], target_name=names[j],
-                            weight=float(te_matrix[i, j]),
-                            p_value=1.0, best_lag=1,
-                            significant=False, adjusted=True,
-                        )
-                    )
-    else:
-        def _analyze_pair(i: int, j: int) -> CausalEdgeResult:
-            if spec.lag_search:
-                best_lag, _ = search_te_lag(
-                    X[i], X[j], lags=spec.te_lags, bins=spec.bins
-                )
-            else:
-                best_lag = 1
-            lag_by_pair[(i, j)] = best_lag
-
-            perm = te_permutation_test(
-                X[i], X[j], lag=best_lag, bins=spec.bins,
-                n_permutations=spec.n_permutations,
-            )
-            ci_low = ci_high = None
-            if spec.bootstrap_ci:
-                ci = te_bootstrap_ci(
-                    X[i], X[j], lag=best_lag, bins=spec.bins,
-                    n_bootstrap=spec.n_bootstrap,
-                )
-                ci_low, ci_high = ci["ci_low"], ci["ci_high"]
-
-            sig = perm["p_value"] < spec.alpha
-            return CausalEdgeResult(
-                source=i, target=j,
-                source_name=names[i], target_name=names[j],
-                weight=perm["te"], p_value=perm["p_value"],
-                best_lag=best_lag, significant=sig,
-                adjusted=False, ci_low=ci_low, ci_high=ci_high,
-            )
-
-        n_series = len(X)
-        pair_edges = pairwise_parallel(n_series, _analyze_pair, n_jobs=spec.n_jobs)
-        edges = list(pair_edges.values())
-
-        G = nx.DiGraph()
-        G.add_nodes_from(range(n_series))
-        for i, name in enumerate(names):
-            G.nodes[i]["name"] = name
-
-        te_matrix = np.zeros((n_series, n_series))
-        for edge in edges:
-            te_matrix[edge.source, edge.target] = edge.weight
-            if edge.significant:
-                if spec.te_threshold is None or edge.weight >= spec.te_threshold:
-                    G.add_edge(
-                        edge.source, edge.target,
-                        weight=edge.weight, p_value=edge.p_value,
-                        best_lag=edge.best_lag,
-                    )
-
-    metrics = causal_network_metrics(G)
-    metrics["alpha"] = spec.alpha
-    metrics["method"] = "transfer_entropy"
-    metrics["lag_search"] = spec.lag_search
-    if not spec.adjust_confounders:
-        te_matrix = np.zeros((n_series, n_series))
-        for edge in edges:
-            te_matrix[edge.source, edge.target] = edge.weight
-    else:
-        te_matrix = np.zeros((n_series, n_series))
-        for edge in edges:
-            te_matrix[edge.source, edge.target] = edge.weight
-
-    return CausalAnalysisResult(
-        graph=G,
-        edges=edges,
-        matrix=te_matrix,
-        metrics=metrics,
-        method="transfer_entropy",
-        lag_by_pair=lag_by_pair,
-        alpha=spec.alpha,
-        adjusted=spec.adjust_confounders,
-        series_names=names,
-    )
-
-
-def _granger_with_lag_search(
-    X: List[NDArray[np.float64]],
-    spec: CausalWorkflowSpec,
-    lag_by_pair: Dict[Tuple[int, int], int],
-) -> Dict[Tuple[int, int], Dict[str, float]]:
-    n_series = len(X)
-
-    def _test(i: int, j: int) -> Dict[str, float]:
-        best_lag, scores = search_granger_lag(X[i], X[j], max_lag=spec.max_lag)
-        lag_by_pair[(i, j)] = best_lag
-        result = scores[best_lag]
-        result["best_lag"] = float(best_lag)
-        result["significant"] = result["p_value"] < spec.alpha
-        return result
-
-    return pairwise_parallel(n_series, _test, n_jobs=spec.n_jobs)
-
-
-def _granger_fixed_lag(
-    X: List[NDArray[np.float64]],
-    spec: CausalWorkflowSpec,
-) -> Dict[Tuple[int, int], Dict[str, float]]:
-    n_series = len(X)
-
-    def _test(i: int, j: int) -> Dict[str, float]:
-        return granger_causality(
-            X[i], X[j], max_lag=spec.max_lag, method=spec.granger_method
-        )
-
-    return pairwise_parallel(n_series, _test, n_jobs=spec.n_jobs)
-
-
-def _partial_granger_panel(
-    X: List[NDArray[np.float64]],
-    spec: CausalWorkflowSpec,
-    lag_by_pair: Dict[Tuple[int, int], int],
-) -> Dict[Tuple[int, int], Dict[str, float]]:
-    n_series = len(X)
-
-    def _test(i: int, j: int) -> Dict[str, float]:
-        controls = [X[k] for k in range(n_series) if k not in (i, j)]
-        if spec.lag_search:
-            best_lag, _ = search_granger_lag(X[i], X[j], max_lag=spec.max_lag)
-        else:
-            best_lag = spec.max_lag
-        lag_by_pair[(i, j)] = best_lag
-        result = partial_granger_causality(
-            X[i], X[j], controls, max_lag=best_lag
-        )
-        result["best_lag"] = float(best_lag)
-        result["significant"] = result["p_value"] < spec.alpha
-        return result
-
-    return pairwise_parallel(n_series, _test, n_jobs=spec.n_jobs)
-
-
-def _normalize_panel(
-    X: Union[List[NDArray[np.float64]], NDArray[np.float64]],
-    series_names: Optional[List[str]],
-) -> Tuple[List[NDArray[np.float64]], List[str]]:
-    if isinstance(X, np.ndarray):
-        if X.ndim == 1:
-            X = [X]
-        elif X.ndim == 2:
-            X = [X[i] for i in range(X.shape[0])]
-        else:
-            raise ValueError(f"X must be 1D or 2D array, got shape {X.shape}")
-
-    n_series = len(X)
-    names = series_names or [f"Series_{i}" for i in range(n_series)]
-    if len(names) != n_series:
-        raise ValueError(
-            f"series_names length ({len(names)}) must match "
-            f"number of series ({n_series})"
-        )
-    return X, names

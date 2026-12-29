@@ -35,15 +35,16 @@ def _synthetic_causal(
     coupling: float = 0.1,
     **_: Any,
 ) -> dict[str, Any]:
-    """Coupled logistic maps for transfer-entropy validation."""
+    """Two logistic maps. The first drives the second and not the reverse."""
     rng = np.random.default_rng(seed)
     x = np.zeros(n, dtype=np.float64)
     y = np.zeros(n, dtype=np.float64)
     x[0], y[0] = rng.random(2)
 
     for t in range(1, n):
-        x[t] = (1.0 - coupling) * (r * x[t - 1] * (1.0 - x[t - 1])) + coupling * y[t - 1]
-        y[t] = (1.0 - coupling) * (r * y[t - 1] * (1.0 - y[t - 1])) + coupling * x[t - 1]
+        x[t] = r * x[t - 1] * (1.0 - x[t - 1])
+        own = r * y[t - 1] * (1.0 - y[t - 1])
+        y[t] = (1.0 - coupling) * own + coupling * x[t]
 
     X = np.column_stack([x, y])
     return {
@@ -231,7 +232,7 @@ REGISTRY: dict[str, DatasetSpec] = {
         name="synthetic_causal",
         task="causality",
         citation="Coupled logistic maps (synthetic)",
-        description="Coupled logistic maps for transfer-entropy validation.",
+        description="Logistic map driving another, for transfer entropy.",
         loader=_synthetic_causal,
     ),
     "synthetic_classification": DatasetSpec(

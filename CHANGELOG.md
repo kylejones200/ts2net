@@ -29,6 +29,32 @@ with earlier numbers.
   - The PyG and DGL exporters, GPU correlation, the Dask and Ray executors and
     `ts2net.distributed` are gone.
 
+### Fixed (causal analysis, discard earlier results)
+`ts2net.causal` was checked against systems with known answers and rewritten.
+See `docs/methods/causal_discovery.rst` for measured error rates and
+`MIGRATION.md` for what replaces what.
+- **PC never removed an indirect link.** It stopped before testing larger
+  conditioning sets, and two of its orientation rules were wrong. It now returns
+  the exact equivalence class on every random graph tried with perfect tests.
+- **FCI marked colliders as definite causes** and used rules that are not part of
+  the algorithm. Its marks are now all true on random graphs with hidden causes.
+- **PC and FCI on time series depended on the order in which series were
+  listed**, and dropped true links. Replaced by **`pcmci()`**, which matches
+  tigramite.
+- **Transfer entropy with `method="knn"` was always zero.** It now uses the
+  estimator of Frenzel and Pompe and matches the exact value for Gaussian data.
+- Granger tests reported the smallest p-value over all lags, and so did the lag
+  search. With 10 lags, 14% of unrelated pairs passed at 5%. Transfer entropy
+  with a lag search passed 30%.
+- Confounder-adjusted transfer entropy tested the unadjusted value, so a shared
+  driver always showed up as a link.
+- `run_causal_analysis` reported about four links among six unrelated series. It
+  now holds the other series fixed and corrects for the number of links.
+- The dataset `synthetic_causal` coupled both series equally. The first now
+  drives the second.
+- Decision packages named the first link listed as the strongest and advised
+  relaxing alpha when nothing was found.
+
 ### Fixed (these change results)
 - **`fit_sindy` returned all zeros for uneven sampling and for Unix
   timestamps**, without a warning. Any increasing times now work. The last
@@ -111,8 +137,7 @@ with earlier numbers.
 - `ts2net_rs.knn` padded its answer with node 0 when `k` was not below the
   number of points. It now raises `ValueError`.
 - `false_nearest_neighbors` and `cao_e1_e2` reject non-finite series.
-- Granger causality works with statsmodels 0.15, which removed `verbose`, and
-  `load_series_from_parquet_polars` with polars 2, which removed `by`.
+- `load_series_from_parquet_polars` works with polars 2, which removed `by`.
 - `RollingNetworkFeatureExtractor` dropped feature names it did not know
   without saying so. It now raises `ValueError`.
 
@@ -150,8 +175,8 @@ with earlier numbers.
 ### Changed
 - **`import ts2net` takes about half a second**, down from 2.5. Names load when
   first used.
-- Causal analysis moved from the stable to the experimental tier until its
-  results have been checked the way the visibility graphs were.
+- Causal analysis moved from the stable to the experimental tier. Granger tests no
+  longer need statsmodels.
 - `ts_dist(method="dtw")` rejects options it does not know.
 - Recurrence networks come from one Rust kernel for all three metrics.
 - **`HVG` and `NVG` use the Rust core.** They previously ran numba and passed

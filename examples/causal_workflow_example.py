@@ -1,84 +1,44 @@
 """
-Causal network workflow example (horizon 0.5).
+Directed links in a panel of series.
 
-Demonstrates lag search, edge confidence, confounder adjustment,
-and plain-language causal summaries.
+Run with
 
-Run:
     python examples/causal_workflow_example.py
 """
 
 from __future__ import annotations
 
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 import numpy as np
 
-from ts2net.causal import run_causal_analysis, CausalWorkflowSpec
+from ts2net.causal import run_causal_analysis
 
 
-def main():
+def main() -> None:
     rng = np.random.default_rng(42)
-
-    # Three-series panel: x1 drives x2; x3 is independent noise
     n = 500
-    x1 = rng.standard_normal(n)
-    x3 = rng.standard_normal(n)
-    x2 = np.concatenate([[0], 0.6 * x1[:-1] + 0.05 * rng.standard_normal(n - 1)])
-
+    noise = rng.standard_normal((3, n))
+    # C drives A after one sample and B after two. A and B are not linked.
+    c = noise[2]
+    a = np.r_[0, 0.8 * c[:-1]] + 0.5 * noise[0]
+    b = np.r_[0, 0, 0.8 * c[:-2]] + 0.5 * noise[1]
     names = ["sensor_A", "sensor_B", "sensor_C"]
 
-    print("=" * 60)
-    print("Granger workflow (lag search + summary)")
-    print("=" * 60)
-    granger_result = run_causal_analysis(
-        [x1, x2, x3],
-        spec=CausalWorkflowSpec(
-            method="granger",
-            lag_search=True,
-            max_lag=5,
-            alpha=0.05,
-            series_names=names,
-        ),
-    )
-    print(granger_result.summary())
-    print(f"Significant edges: {len(granger_result.significant_edges())}")
+    print("Given all other series")
+    print(run_causal_analysis([a, b, c], series_names=names).summary())
 
-    print()
-    print("=" * 60)
-    print("Transfer entropy workflow (permutation confidence)")
-    print("=" * 60)
-    te_result = run_causal_analysis(
-        [x1, x2],
-        method="transfer_entropy",
-        lag_search=True,
-        te_lags=[1, 2, 3],
-        n_permutations=49,
-        bins=8,
-        series_names=["sensor_A", "sensor_B"],
+    print("Two at a time, where the shared driver shows up as a link A -> B")
+    pairwise = run_causal_analysis(
+        [a, b, c], method="granger", adjust_confounders=False, series_names=names
     )
-    print(te_result.summary())
+    print(pairwise.summary())
 
-    print()
-    print("=" * 60)
-    print("Confounder-adjusted Granger")
-    print("=" * 60)
-    # x2 depends on x1 and x3; test x1 -> x2 controlling for x3
-    x2_conf = np.concatenate(
-        [[0], 0.5 * x1[:-1] + 0.4 * x3[:-1] + 0.05 * rng.standard_normal(n - 1)]
-    )
-    adj_result = run_causal_analysis(
-        [x1, x2_conf, x3],
-        method="granger",
-        lag_search=True,
-        adjust_confounders=True,
-        max_lag=4,
-        series_names=names,
-    )
-    print(adj_result.summary())
+    print("A squared link, which linear methods barely see")
+    squared = np.r_[0, 0.7 * c[:-1] ** 2] + noise[0]
+    for method in ("pcmci", "transfer_entropy"):
+        found = run_causal_analysis(
+            [c, squared], method=method, max_lag=2, series_names=["C", "squared"]
+        )
+        print(found.summary())
 
 
 if __name__ == "__main__":

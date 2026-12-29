@@ -23,7 +23,7 @@ Causal and dynamic workflows:
 from ts2net.causal import run_causal_analysis, CausalWorkflowSpec
 from ts2net.dynamic import run_dynamic_analysis, DynamicWorkflowSpec
 
-causal = run_causal_analysis(X, spec=CausalWorkflowSpec(method="granger"))
+causal = run_causal_analysis(X, spec=CausalWorkflowSpec(max_lag=3))
 print(causal.summary())
 
 dynamic = run_dynamic_analysis(x, spec=DynamicWorkflowSpec(method="hvg", window=50))
@@ -82,13 +82,29 @@ gone.
 | `SINDySpec(backend=..., optimizer=...)` | Drop them, there is one implementation |
 | `SINDyResult.model`, `.backend_used` | `predict()`, `jacobian()` and `simulate()` on the result |
 
+`ts2net.causal` was rewritten because most of it gave wrong answers. Discard
+earlier results.
+
+| Removed or changed | Instead |
+| --- | --- |
+| `run_causal_analysis` default `method="granger"`, pairwise | `method="pcmci"`, given all other series, corrected for the number of links |
+| `lag_search`, `te_lags`, `bins`, `bootstrap_ci`, `te_threshold`, `granger_method` | Drop them. The lag comes with every link |
+| `granger_causality(method="nonlinear")` | `transfer_entropy_test` |
+| `partial_granger_causality` | `granger_causality(x, y, controls=[...])` |
+| `conditional_transfer_entropy`, `te_permutation_test` | `transfer_entropy` and `transfer_entropy_test`, both with `controls=[...]` |
+| `te_bootstrap_ci` | Nothing. Its intervals did not contain the estimate |
+| `search_granger_lag`, `search_te_lag`, `time_lagged_causality_network` | `best_lag` in the result of either test, or `pcmci` |
+| `granger_causality_network`, `transfer_entropy_network`, `conditional_te_network` | `run_causal_analysis` |
+| `pc_timeseries_network`, `fci_timeseries_network`, `lagged_panel_matrix` | `pcmci` |
+| `causal_strength` | Nothing. It multiplied numbers that are not probabilities |
+
 No other changes to core builders are planned. Experimental modules (pipeline YAML, SINDy, causal analysis)
 may rename parameters; check CHANGELOG before upgrading minors.
 
 ## Upgrading from v0.8.x or earlier
 
 1. **DTW / Rust extension** — Rebuild: `maturin develop --manifest-path ts2net_rs/Cargo.toml`
-2. **Causal API** — Prefer `run_causal_analysis()` over calling Granger/TE primitives separately
+2. **Causal API** — Use `run_causal_analysis()` for a panel
 3. **Graph modules** — High-level functions live in `ts2net.graphs`; core builders remain in `ts2net.api`
 4. **Dynamic analytics** — Use `ts2net.dynamic.run_dynamic_analysis()` instead of rolling windows alone
 

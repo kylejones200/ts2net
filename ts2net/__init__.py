@@ -44,25 +44,19 @@ if TYPE_CHECKING:
     from .causal import CausalAnalysisResult as CausalAnalysisResult
     from .causal import CausalWorkflowSpec as CausalWorkflowSpec
     from .causal import FCIResult as FCIResult
+    from .causal import PCMCIResult as PCMCIResult
     from .causal import PCResult as PCResult
     from .causal import VisibilityAsymmetryResult as VisibilityAsymmetryResult
     from .causal import causal_network_metrics as causal_network_metrics
-    from .causal import causal_strength as causal_strength
-    from .causal import conditional_transfer_entropy as conditional_transfer_entropy
     from .causal import directed_visibility_analysis as directed_visibility_analysis
     from .causal import directionality_index as directionality_index
     from .causal import fci_algorithm as fci_algorithm
-    from .causal import fci_timeseries_network as fci_timeseries_network
     from .causal import granger_causality as granger_causality
-    from .causal import granger_causality_network as granger_causality_network
     from .causal import pc_algorithm as pc_algorithm
-    from .causal import pc_timeseries_network as pc_timeseries_network
+    from .causal import pcmci as pcmci
     from .causal import run_causal_analysis as run_causal_analysis
-    from .causal import search_granger_lag as search_granger_lag
-    from .causal import search_te_lag as search_te_lag
-    from .causal import time_lagged_causality_network as time_lagged_causality_network
     from .causal import transfer_entropy as transfer_entropy
-    from .causal import transfer_entropy_network as transfer_entropy_network
+    from .causal import transfer_entropy_test as transfer_entropy_test
     from .causal import visibility_irreversibility as visibility_irreversibility
     from .config import (
         PipelineConfig as PipelineConfig,
@@ -196,26 +190,20 @@ _EXPORTS = {
     ),
     "causal": (
         "causal_network_metrics",
-        "causal_strength",
         "CausalAnalysisResult",
         "CausalWorkflowSpec",
-        "conditional_transfer_entropy",
         "directed_visibility_analysis",
         "directionality_index",
         "fci_algorithm",
-        "fci_timeseries_network",
         "FCIResult",
         "granger_causality",
-        "granger_causality_network",
         "pc_algorithm",
-        "pc_timeseries_network",
         "PCResult",
+        "pcmci",
+        "PCMCIResult",
         "run_causal_analysis",
-        "search_granger_lag",
-        "search_te_lag",
-        "time_lagged_causality_network",
         "transfer_entropy",
-        "transfer_entropy_network",
+        "transfer_entropy_test",
         "visibility_irreversibility",
         "VisibilityAsymmetryResult",
     ),

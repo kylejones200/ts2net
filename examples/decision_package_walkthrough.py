@@ -43,7 +43,6 @@ def main() -> None:
     causal = run_causal_analysis(
         X,
         spec=CausalWorkflowSpec(
-            method="granger",
             max_lag=4,
             series_names=["driver", "response", "monitored"],
         ),

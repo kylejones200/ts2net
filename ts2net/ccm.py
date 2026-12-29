@@ -408,6 +408,14 @@ def ccm_test(
     explained by linear structure alone, which is the trap CCM is most often
     read past.
 
+    A small ``forward_p`` says that the two series are coupled. It does not say
+    that ``cause`` is the cause. For noisy linear series in which only the
+    second drives the first, both directions come out significant every time
+    (``docs/methods/causal_discovery.rst``). Cross mapping separates directions
+    only for weakly coupled, nearly deterministic systems. Use
+    :func:`ts2net.causal.granger_causality` or
+    :func:`ts2net.causal.transfer_entropy_test` for noisy ones.
+
     The p-value is add-one smoothed, so it is never exactly zero: with 200
     surrogates the smallest reportable value is 1/201.
     """

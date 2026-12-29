@@ -53,9 +53,13 @@ Use SINDy for equations; use graph methods for topology, causality, and reportin
 
 ## ts2net vs causal discovery libraries
 
-PCMCI, Tigramite, etc. provide rigorous causal discovery. ts2net wraps Granger/TE workflows with **reports** and **decision packages** for applied teams.
+| | tigramite, causal-learn | ts2net |
+| - | - | - |
+| Lagged links | Many tests, contemporaneous links, hidden causes | `pcmci()`, linear, lagged links only |
+| Independent samples | Many algorithms | `pc_algorithm()`, `fci_algorithm()` |
 
-Use `run_causal_analysis()` for integrated lag search + network + plain-language summary.
+`pcmci()` gives the same p-values as tigramite 6.0. Use `run_causal_analysis()` for a
+network with a plain-language report, and those libraries for anything beyond it.
 
 ## Adoption path
 
