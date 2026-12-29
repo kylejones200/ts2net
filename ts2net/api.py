@@ -15,6 +15,8 @@ All builders share the same output methods after build():
 """
 
 
+from typing import Any
+
 import networkx as nx
 import numpy as np
 from numpy.typing import NDArray
@@ -29,7 +31,7 @@ from ._validation import (
 from .core.graph import ArrayGraph, Graph
 from .core.recurrence_edges import phase_points, recurrence_edges
 from .core.transition import TransitionNetwork as _TN_Old
-from .core.visibility.edges import visibility_edges
+from .core.visibility.edges import sample_times, visibility_edges
 from .core.visibility.nvg import edge_budget, resolve_horizon, warn_truncated
 from .core.visibility.weights import edge_weights
 
@@ -71,9 +73,10 @@ def _visibility_graph(
     weight_mode: str | None,
     *,
     directed: bool = False,
+    t: NDArray[np.float64] | None = None,
 ) -> Graph:
     """Wrap visibility edges as a graph holding what ``output`` promises."""
-    weights = None if weight_mode is None else edge_weights(x, edges, weight_mode)
+    weights = None if weight_mode is None else edge_weights(x, edges, weight_mode, t)
     full = ArrayGraph(edges, len(x), directed=directed, weights=weights)
     return _as_output(full, output)
 
@@ -434,6 +437,9 @@ class NVG(SklearnBuildMixin):
 
         x[k] < x[i] + (x[j] - x[i]) * (k - i) / (j - i)  for all i < k < j
 
+    Decimal data gives the graph of the decimals, so 0.2, 0.3, 0.4 are in line
+    as 2, 3, 4 are. Pass ``t`` to :meth:`build` for uneven sampling.
+
     NVG is a superset of HVG: every HVG edge is also an NVG edge.
 
     Complexity: O(n log n) expected on irregular series, O(n²) at worst on a
@@ -516,7 +522,7 @@ class NVG(SklearnBuildMixin):
         self._graph = None
         self._x = None  # Store series for weight recomputation
 
-    def build(self, x: NDArray[np.float64]) -> "NVG":
+    def build(self, x: NDArray[np.float64], t: Any = None) -> "NVG":
         """
         Build NVG from time series.
 
@@ -526,11 +532,20 @@ class NVG(SklearnBuildMixin):
         ----------
         x : array-like of shape (n,)
             Input time series.
+        t : array-like of shape (n,), optional
+            Increasing sample times, as numbers or dates. Samples are taken to be
+            evenly spaced if omitted, and missing values then close up, which
+            moves everything after them. With ``t`` they leave a gap. ``limit``
+            counts samples either way, and the weights ``"time_gap"`` and
+            ``"slope"`` are in units of ``t`` (for dates, their common step).
 
         Returns
         -------
         self : NVG
         """
+        if t is not None:
+            values = np.asarray(x, dtype=np.float64)
+            t = sample_times(t, len(values))[np.isfinite(values)]
         # Validate and clean input (handles dtype contamination)
         x = validate_series(x, "NVG")
         self._x = x.copy()  # Store for weight recomputation
@@ -541,10 +556,11 @@ class NVG(SklearnBuildMixin):
             limit=resolve_horizon(self.limit, len(x)),
             max_edges=self.max_edges,
             max_edges_per_node=self.max_edges_per_node,
+            t=t,
         )
         if truncated:
             warn_truncated(self.max_edges)
-        self._graph = _visibility_graph(x, edges, self.output, self.weight_mode)
+        self._graph = _visibility_graph(x, edges, self.output, self.weight_mode, t=t)
         self._fitted = True
         return self
 

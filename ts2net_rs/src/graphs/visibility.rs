@@ -11,6 +11,15 @@
 //! equal sample between them are therefore not connected in the HVG, and the
 //! ends of a straight run are not connected in the NVG. This is the published
 //! definition of each (Luque et al. 2009, Lacasa et al. 2008).
+//!
+//! # Rounding
+//!
+//! 0.2, 0.3 and 0.4 lie on a line, but the doubles nearest to them do not, so
+//! comparing slopes directly gives decimal data a different NVG from the same
+//! data times ten. Every slope here carries the error that rounding its inputs
+//! can cause, and two slopes that this error could swap count as equal. For
+//! decimal data the result is that of exact arithmetic on the decimals, as long
+//! as the values times their span in samples have fewer than about 14 digits.
 
 use ndarray::{Array1, Array2};
 use rayon::prelude::*;
@@ -56,6 +65,48 @@ pub(crate) fn hvg_scan(
     }
 }
 
+/// Slopes from one sample to another, with the error that rounding allows.
+#[derive(Clone, Copy)]
+struct Sight<'a> {
+    y: &'a [f64],
+    /// Sample times, increasing. Positions stand in when absent.
+    t: Option<&'a [f64]>,
+    /// Relative rounding error of a time. Whole numbers have none.
+    t_error: f64,
+}
+
+/// Half a unit in the last place for each input, and as much again for each of
+/// the subtraction and the division, rounded up.
+const ROUNDING: f64 = 4.0 * f64::EPSILON;
+
+impl<'a> Sight<'a> {
+    fn new(y: &'a [f64], t: Option<&'a [f64]>) -> Self {
+        let exact = t.is_none_or(|t| t.iter().all(|v| v.fract() == 0.0));
+        Sight { y, t, t_error: if exact { 0.0 } else { ROUNDING } }
+    }
+
+    #[inline]
+    fn gap(&self, p: usize, j: usize) -> f64 {
+        match self.t {
+            None => p.abs_diff(j) as f64,
+            Some(t) => (t[j] - t[p]).abs(),
+        }
+    }
+
+    /// Lowest and highest slope from `p` up to `j` that the inputs allow.
+    /// Time runs away from `p`, whichever side `j` is on.
+    #[inline]
+    fn slope(&self, p: usize, j: usize) -> (f64, f64) {
+        let (y, gap) = (self.y, self.gap(p, j));
+        let slope = (y[j] - y[p]) / gap;
+        let mut error = ROUNDING * (y[j].abs() + y[p].abs()) / gap;
+        if let (Some(t), true) = (self.t, self.t_error > 0.0) {
+            error += self.t_error * slope.abs() * (t[j].abs() + t[p].abs()) / gap;
+        }
+        (slope - error, slope + error)
+    }
+}
+
 /// Samples per block in [`NvgScan`].
 const BLOCK: usize = 64;
 
@@ -72,25 +123,29 @@ const BLOCK: usize = 64;
 /// the block's far end would not clear the current line of sight, nothing
 /// inside it does.
 pub(crate) struct NvgScan<'a> {
-    y: &'a [f64],
+    sight: Sight<'a>,
     block_max: Vec<f64>,
     limit: usize,
 }
 
 impl<'a> NvgScan<'a> {
     pub(crate) fn new(y: &'a [f64], limit: Option<usize>) -> Self {
+        Self::at_times(y, None, limit)
+    }
+
+    fn at_times(y: &'a [f64], t: Option<&'a [f64]>, limit: Option<usize>) -> Self {
         let block_max = y
             .chunks(BLOCK)
             .map(|b| b.iter().copied().fold(f64::NEG_INFINITY, f64::max))
             .collect();
-        NvgScan { y, block_max, limit: limit.unwrap_or(y.len()) }
+        NvgScan { sight: Sight::new(y, t), block_max, limit: limit.unwrap_or(y.len()) }
     }
 
     /// Call `emit(i, j)`, `i < j`, for every edge whose higher end is `p`.
     /// Equal ends belong to the later sample.
     #[inline]
     pub(crate) fn from(&self, p: usize, mut emit: impl FnMut(usize, usize)) {
-        let y = self.y;
+        let y = self.sight.y;
         let yp = y[p];
 
         let end = p.saturating_add(self.limit).saturating_add(1).min(y.len());
@@ -98,9 +153,9 @@ impl<'a> NvgScan<'a> {
         let mut j = p + 1;
         while j < end {
             if j % BLOCK == 0 {
-                let far = j + BLOCK - 1;
+                let far = (j + BLOCK - 1).min(y.len() - 1);
                 let top = self.block_max[j / BLOCK];
-                if top < yp && (top - yp) / ((far - p) as f64) <= steepest {
+                if top < yp && (top - yp) / self.sight.gap(p, far) <= steepest {
                     j += BLOCK;
                     continue;
                 }
@@ -108,11 +163,11 @@ impl<'a> NvgScan<'a> {
             if y[j] >= yp {
                 break;
             }
-            let slope = (y[j] - yp) / ((j - p) as f64);
-            if slope > steepest {
+            let (low, high) = self.sight.slope(p, j);
+            if low > steepest {
                 emit(p, j);
-                steepest = slope;
             }
+            steepest = steepest.max(high);
             j += 1;
         }
 
@@ -123,7 +178,7 @@ impl<'a> NvgScan<'a> {
             if i % BLOCK == 0 {
                 let far = i - BLOCK;
                 let top = self.block_max[far / BLOCK];
-                if top < yp && (top - yp) / ((p - far) as f64) <= steepest {
+                if top < yp && (top - yp) / self.sight.gap(p, far) <= steepest {
                     i -= BLOCK;
                     continue;
                 }
@@ -132,11 +187,11 @@ impl<'a> NvgScan<'a> {
             if y[i] > yp {
                 break;
             }
-            let slope = (y[i] - yp) / ((p - i) as f64);
-            if slope > steepest {
+            let (low, high) = self.sight.slope(p, i);
+            if low > steepest {
                 emit(i, p);
-                steepest = slope;
             }
+            steepest = steepest.max(high);
             if y[i] == yp {
                 break;
             }
@@ -209,8 +264,19 @@ pub fn nvg_edges_sweepline(y: &Array1<f64>) -> Array2<i64> {
 /// trend, is quadratic with a small constant; a convex one has a quadratic
 /// number of edges, so nothing can do better there without a `limit`.
 pub fn nvg_edges_within(y: &Array1<f64>, limit: Option<usize>) -> Array2<i64> {
-    let y = as_vec(y);
-    let scan = NvgScan::new(&y, limit);
+    nvg_edges_at(y, None, limit)
+}
+
+/// [`nvg_edges_within`] for samples taken at the increasing times `t`.
+///
+/// `limit` still counts samples.
+pub fn nvg_edges_at(
+    y: &Array1<f64>,
+    t: Option<&Array1<f64>>,
+    limit: Option<usize>,
+) -> Array2<i64> {
+    let (y, t) = (as_vec(y), t.map(as_vec));
+    let scan = NvgScan::at_times(&y, t.as_deref(), limit);
     let mut pairs: Vec<(usize, usize)> = if y.len() < PARALLEL_FROM {
         let mut out = Vec::with_capacity(4 * y.len());
         for p in 0..y.len() {
@@ -241,11 +307,13 @@ pub fn nvg_edges_within(y: &Array1<f64>, limit: Option<usize>) -> Array2<i64> {
 /// budget, not by the graph.
 pub fn nvg_edges_capped(
     y: &Array1<f64>,
+    t: Option<&Array1<f64>>,
     limit: Option<usize>,
     total: Option<usize>,
     per_node: Option<usize>,
 ) -> (Array2<i64>, bool) {
-    let y = as_vec(y);
+    let (y, t) = (as_vec(y), t.map(as_vec));
+    let sight = Sight::new(&y, t.as_deref());
     let n = y.len();
     let total = total.unwrap_or(usize::MAX);
     let per_node = per_node.unwrap_or(usize::MAX);
@@ -258,15 +326,15 @@ pub fn nvg_edges_capped(
             if taken == per_node {
                 break;
             }
-            let slope = (y[j] - y[i]) / ((j - i) as f64);
-            if slope > steepest {
+            let (low, high) = sight.slope(i, j);
+            if low > steepest {
                 if pairs.len() == total {
                     return (pairs_to_array(pairs), true);
                 }
                 pairs.push((i, j));
                 taken += 1;
-                steepest = slope;
             }
+            steepest = steepest.max(high);
         }
     }
     (pairs_to_array(pairs), false)
@@ -296,6 +364,7 @@ pub fn cross_visibility_edges(
         ));
     }
     let (x, y) = (as_vec(x), as_vec(y));
+    let (line, obstacles) = (Sight::new(&x, None), Sight::new(&y, None));
     let n = x.len();
     let rows: Vec<Vec<(usize, usize)>> = (0..n)
         .into_par_iter()
@@ -304,14 +373,14 @@ pub fn cross_visibility_edges(
             let (mut above, mut below) = (f64::NEG_INFINITY, f64::INFINITY);
             let mut out = Vec::new();
             for j in i + 1..end {
-                let step = (j - i) as f64;
-                let sight = (x[j] - x[i]) / step;
-                if above <= sight || below >= sight {
+                // Touching is allowed here, so doubt counts as touching.
+                let (low, high) = line.slope(i, j);
+                if above <= high || below >= low {
                     out.push((i, j));
                 }
-                let obstacle = (y[j] - y[i]) / step;
-                above = above.max(obstacle);
-                below = below.min(obstacle);
+                let (low, high) = obstacles.slope(i, j);
+                above = above.max(low);
+                below = below.min(high);
             }
             out
         })
@@ -508,10 +577,62 @@ mod tests {
                         (y[k] - y[i]) * ((j - i) as f64) < (y[j] - y[i]) * ((k - i) as f64)
                     });
                     assert_eq!(pairs(&nvg_edges_within(&y, limit)), nvg);
-                    assert_eq!(pairs(&nvg_edges_capped(&y, limit, None, None).0), nvg);
+                    assert_eq!(pairs(&nvg_edges_capped(&y, None, limit, None, None).0), nvg);
                     assert_eq!(nvg_degrees(&y, limit).1, nvg.len());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn decimal_data_has_the_graph_of_its_whole_numbers() {
+        for seed in 0..40 {
+            // A walk, for long views and many collinear samples.
+            let step = tied(300, 11, seed);
+            let mut level = 700.0;
+            let whole = step.mapv(|s| {
+                level += s - 5.0;
+                level
+            });
+            let want = nvg_edges_sweepline(&whole);
+            for digits in [10.0, 100.0, 1e4, 1e7] {
+                let y = whole.mapv(|v| v / digits);
+                assert_eq!(nvg_edges_sweepline(&y), want);
+                assert_eq!(nvg_edges_capped(&y, None, None, None, None).0, want);
+                assert_eq!(nvg_degrees(&y, None).1, want.nrows());
+            }
+        }
+    }
+
+    #[test]
+    fn uneven_times_match_the_definition() {
+        for seed in 0..60 {
+            let (y, gaps) = (tied(120, 6, seed), tied(120, 4, seed + 500));
+            let mut now = 0.0;
+            let t = gaps.mapv(|g| {
+                now += g + 1.0;
+                now
+            });
+            for limit in [None, Some(9), Some(80)] {
+                let want = brute(&y, limit, |i, j, k| {
+                    (y[k] - y[i]) * (t[j] - t[i]) < (y[j] - y[i]) * (t[k] - t[i])
+                });
+                assert_eq!(pairs(&nvg_edges_at(&y, Some(&t), limit)), want);
+                assert_eq!(pairs(&nvg_edges_capped(&y, Some(&t), limit, None, None).0), want);
+                // Tenths of a unit in both directions.
+                let (y, t) = (y.mapv(|v| v / 10.0), t.mapv(|v| v / 10.0));
+                assert_eq!(pairs(&nvg_edges_at(&y, Some(&t), limit)), want);
+            }
+        }
+    }
+
+    #[test]
+    fn cross_visibility_of_decimals_is_that_of_whole_numbers() {
+        for seed in 0..40 {
+            let (x, y) = (tied(60, 6, seed), tied(60, 6, seed + 1000));
+            let want = cross_visibility_edges(&x, &y, None).unwrap();
+            let (x, y) = (x.mapv(|v| v / 10.0), y.mapv(|v| v / 10.0));
+            assert_eq!(cross_visibility_edges(&x, &y, None).unwrap(), want);
         }
     }
 
@@ -524,7 +645,7 @@ mod tests {
         for slope in [-3.0, -0.25, 0.0, 0.25, 3.0] {
             let y = Array1::from_iter((0..n).map(|i| slope * i as f64 + noise[i]));
             for limit in [None, Some(700)] {
-                let (want, cut) = nvg_edges_capped(&y, limit, None, None);
+                let (want, cut) = nvg_edges_capped(&y, None, limit, None, None);
                 assert!(!cut);
                 assert_eq!(nvg_edges_within(&y, limit), want);
                 let mut deg = vec![0usize; n];
@@ -538,13 +659,13 @@ mod tests {
     fn caps_bound_the_graph_and_report_when_they_bite() {
         let y = tied(200, 50, 1);
         let all = pairs(&nvg_edges_sweepline(&y));
-        let (cut, hit) = nvg_edges_capped(&y, None, Some(10), None);
+        let (cut, hit) = nvg_edges_capped(&y, None, None, Some(10), None);
         assert!(hit);
         assert_eq!(pairs(&cut), all[..10]);
-        let (exact, hit) = nvg_edges_capped(&y, None, Some(all.len()), None);
+        let (exact, hit) = nvg_edges_capped(&y, None, None, Some(all.len()), None);
         assert!(!hit);
         assert_eq!(exact.nrows(), all.len());
-        let (thin, _) = nvg_edges_capped(&y, None, None, Some(1));
+        let (thin, _) = nvg_edges_capped(&y, None, None, None, Some(1));
         assert_eq!(thin.nrows(), y.len() - 1);
     }
 

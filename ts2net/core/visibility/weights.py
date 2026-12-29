@@ -125,7 +125,7 @@ def recompute_weights(
 
 
 def edge_weights(
-    x: np.ndarray, edges: np.ndarray, mode: WeightMode
+    x: np.ndarray, edges: np.ndarray, mode: WeightMode, t: np.ndarray | None = None
 ) -> np.ndarray:
     """Weights of every edge at once; the array form of :func:`compute_weight`.
 
@@ -137,18 +137,21 @@ def edge_weights(
         Index pairs with ``i < j``.
     mode : str
         Weight mode.
+    t : array (n,), optional
+        Sample times for ``"time_gap"`` and ``"slope"``.
 
     Returns
     -------
     weights : array (m,)
     """
     i, j = edges[:, 0], edges[:, 1]
+    gap_in_time = j - i if t is None else t[j] - t[i]
     if mode == "absdiff":
         return np.abs(x[j] - x[i])
     if mode == "time_gap":
-        return (j - i).astype(np.float64)
+        return gap_in_time.astype(np.float64)
     if mode == "slope":
-        return (x[j] - x[i]) / (j - i)
+        return (x[j] - x[i]) / gap_in_time
     if mode == "min_clearance":
         out = np.full(len(edges), np.inf)
         gap = j - i > 1

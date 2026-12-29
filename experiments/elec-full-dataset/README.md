@@ -22,8 +22,8 @@ extends the file, so counts will differ again on a later one.
 | n_points | 152.5 | 87.4 | 50.0 | 84.0 | 103.0 | 234.0 | 310.0 |
 | hvg_edges | 260.6 | 163.3 | 49.0 | 135.0 | 188.0 | 377.0 | 615.0 |
 | hvg_avg_degree | 3.374 | 0.537 | 1.960 | 3.217 | 3.587 | 3.747 | 3.969 |
-| nvg_edges | 604.3 | 457.0 | 49.0 | 273.0 | 421.0 | 878.0 | 8,030.0 |
-| nvg_avg_degree | 7.532 | 2.380 | 1.960 | 6.020 | 7.130 | 8.524 | 55.629 |
+| nvg_edges | 604.1 | 456.9 | 49.0 | 273.0 | 420.0 | 878.0 | 8,030.0 |
+| nvg_avg_degree | 7.530 | 2.381 | 1.960 | 6.016 | 7.128 | 8.524 | 55.629 |
 | tn_nodes | 36.2 | 12.7 | 1.0 | 28.0 | 38.0 | 47.0 | 54.0 |
 | tn_edges | 63.2 | 32.5 | 1.0 | 39.0 | 57.0 | 90.0 | 146.0 |
 
@@ -39,13 +39,14 @@ both solvers on this file separates that from EIA's revisions.
 | Mean HVG degree | 3.680 | 3.374 |
 | Mean HVG maximum degree | 23.5 | 10.2 |
 | Median HVG degree, series of 200 months or more | 3.863 | 3.747 |
-| Mean NVG degree | 7.532 | 7.532 |
+| Mean NVG degree | 7.532 | 7.530 |
 
 The HVG changed in 58.6% of series and never gained an edge. The order of the
 series by mean degree changed too, with a rank correlation of 0.45 between the
 two solvers, so a ranking or a model built on the earlier HVG features should be
-rebuilt. This script always used the strict NVG kernel, whose results stand
-apart from rounding on nearly collinear points in 0.4% of series.
+rebuilt. This script always used the strict NVG kernel. Later handling of decimal
+rounding (`docs/methods/visibility.rst`) removed false links from 4.4% of series, one
+link in 4,600 overall, and added none.
 
 The earlier write-up read a mean HVG degree near 4 as confirming the theory. The
 value 4 applies to series without ties. Much of this data is rounded or

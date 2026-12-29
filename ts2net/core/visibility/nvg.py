@@ -45,7 +45,8 @@ except ImportError:
 
 @njit(cache=True)
 def _nvg_edges_numba(x: np.ndarray, weighted: bool = False, limit: int = -1, 
-                     max_edges: int = -1, max_edges_per_node: int = -1):
+                     max_edges: int = -1, max_edges_per_node: int = -1,
+                     t: np.ndarray | None = None):
     """
     Build NVG edges using sweepline (no dense matrix) with bounded work.
     
@@ -61,7 +62,11 @@ def _nvg_edges_numba(x: np.ndarray, weighted: bool = False, limit: int = -1,
         limit: Maximum temporal distance (horizon limit, -1 = no limit)
         max_edges: Maximum total edges (-1 = no limit, critical scale control)
         max_edges_per_node: Maximum edges per node (-1 = no limit)
+        t: Increasing sample times (None = one apart)
         
+    Slopes carry the error that rounding of the input can cause. The Rust solver
+    does the same, see ``Sight`` in ``graphs/visibility.rs``.
+
     Returns:
         rows, cols, weights, hit_limit: Edge arrays and flag if limit was hit
     """
@@ -72,6 +77,9 @@ def _nvg_edges_numba(x: np.ndarray, weighted: bool = False, limit: int = -1,
     cols = np.zeros(alloc_size, dtype=np.int64)
     edge_count = 0
     hit_limit = False
+    times = np.arange(n).astype(np.float64) if t is None else t
+    rounding = 4 * 2.220446049250313e-16
+    exact = np.all(times == np.floor(times))
     
     for i in range(n):
         end = n if limit <= 0 else min(n, i + limit + 1)
@@ -82,13 +90,18 @@ def _nvg_edges_numba(x: np.ndarray, weighted: bool = False, limit: int = -1,
                 break
             # j is visible when it stands above the line of sight set by the
             # points before it, which is the steepest slope seen so far.
-            slope = (x[j] - x[i]) / (j - i)
-            if slope <= steepest:
+            gap = times[j] - times[i]
+            slope = (x[j] - x[i]) / gap
+            error = rounding * (abs(x[j]) + abs(x[i])) / gap
+            if not exact:
+                error += rounding * abs(slope) * (abs(times[j]) + abs(times[i])) / gap
+            seen = slope - error > steepest
+            steepest = max(steepest, slope + error)
+            if not seen:
                 continue
             if max_edges > 0 and edge_count >= max_edges:
                 hit_limit = True
                 break
-            steepest = slope
             if edge_count == alloc_size:
                 alloc_size *= 2
                 new_rows = np.zeros(alloc_size, dtype=np.int64)

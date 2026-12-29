@@ -9,10 +9,10 @@ as recorded,all_simple,logistic,0.999,0.166,0.337,0.158,0.004
 as recorded,all_simple,forest,1.0,0.353,0.334,0.325,0.399
 as recorded,hvg,logistic,0.752,0.192,0.304,0.223,0.048
 as recorded,hvg,forest,0.943,0.24,0.239,0.166,0.314
-as recorded,nvg,logistic,0.998,0.272,0.373,0.254,0.189
-as recorded,nvg,forest,1.0,0.239,0.276,0.115,0.325
-as recorded,simple_and_graph,logistic,0.963,0.204,0.335,0.268,0.009
-as recorded,simple_and_graph,forest,1.0,0.338,0.333,0.309,0.372
+as recorded,nvg,logistic,0.998,0.271,0.372,0.256,0.185
+as recorded,nvg,forest,1.0,0.249,0.302,0.12,0.326
+as recorded,simple_and_graph,logistic,0.963,0.204,0.335,0.269,0.009
+as recorded,simple_and_graph,forest,1.0,0.338,0.333,0.308,0.373
 unknown gain,amplitude,logistic,0.857,0.336,0.44,0.336,0.232
 unknown gain,amplitude,forest,0.85,0.27,0.378,0.24,0.192
 unknown gain,shape,logistic,0.947,0.207,0.336,0.166,0.12
@@ -23,7 +23,7 @@ unknown gain,all_simple,logistic,0.999,0.281,0.339,0.289,0.214
 unknown gain,all_simple,forest,1.0,0.3,0.335,0.219,0.346
 unknown gain,hvg,logistic,0.752,0.192,0.304,0.223,0.048
 unknown gain,hvg,forest,0.943,0.24,0.239,0.166,0.314
-unknown gain,nvg,logistic,0.998,0.274,0.373,0.258,0.19
-unknown gain,nvg,forest,1.0,0.242,0.283,0.116,0.326
-unknown gain,simple_and_graph,logistic,0.952,0.244,0.337,0.258,0.137
+unknown gain,nvg,logistic,0.998,0.271,0.372,0.256,0.185
+unknown gain,nvg,forest,1.0,0.249,0.302,0.12,0.326
+unknown gain,simple_and_graph,logistic,0.953,0.242,0.337,0.253,0.137
 unknown gain,simple_and_graph,forest,1.0,0.289,0.333,0.185,0.348

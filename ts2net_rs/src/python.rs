@@ -102,35 +102,53 @@ fn hvg_degrees(
     Ok(dict.into())
 }
 
+/// Times of `n` samples, checked to be finite and increasing.
+fn sample_times(t: Option<PyReadonlyArray1<f64>>, n: usize) -> PyResult<Option<Array1<f64>>> {
+    let Some(t) = t.map(as_finite_1d).transpose()? else {
+        return Ok(None);
+    };
+    if t.len() != n {
+        return Err(PyValueError::new_err(format!("{} times for {n} samples", t.len())));
+    }
+    if t.iter().zip(t.iter().skip(1)).any(|(a, b)| a >= b) {
+        return Err(PyValueError::new_err("times must be strictly increasing"));
+    }
+    Ok(Some(t))
+}
+
 #[pyfunction]
-#[pyo3(signature = (y, limit=None))]
+#[pyo3(signature = (y, limit=None, t=None))]
 fn nvg_edges_sweepline(
     py: Python<'_>,
     y: PyReadonlyArray1<f64>,
     limit: Option<u64>,
+    t: Option<PyReadonlyArray1<f64>>,
 ) -> PyResult<Py<PyArray2<i64>>> {
     let v = as_1d(y)?;
+    let t = sample_times(t, v.len())?;
     let lim = limit.map(|l| l as usize);
-    let edges = py.detach(|| graphs::nvg_edges_within(&v, lim));
+    let edges = py.detach(|| graphs::nvg_edges_at(&v, t.as_ref(), lim));
     Ok(edges.into_pyarray(py).unbind())
 }
 
 #[pyfunction]
-#[pyo3(signature = (y, limit=None, max_edges=None, max_edges_per_node=None))]
+#[pyo3(signature = (y, limit=None, max_edges=None, max_edges_per_node=None, t=None))]
 fn nvg_edges_capped(
     py: Python<'_>,
     y: PyReadonlyArray1<f64>,
     limit: Option<u64>,
     max_edges: Option<u64>,
     max_edges_per_node: Option<u64>,
+    t: Option<PyReadonlyArray1<f64>>,
 ) -> PyResult<(Py<PyArray2<i64>>, bool)> {
     let v = as_1d(y)?;
+    let t = sample_times(t, v.len())?;
     let (lim, total, each) = (
         limit.map(|l| l as usize),
         max_edges.map(|l| l as usize),
         max_edges_per_node.map(|l| l as usize),
     );
-    let (edges, hit) = py.detach(|| graphs::nvg_edges_capped(&v, lim, total, each));
+    let (edges, hit) = py.detach(|| graphs::nvg_edges_capped(&v, t.as_ref(), lim, total, each));
     Ok((edges.into_pyarray(py).unbind(), hit))
 }
 

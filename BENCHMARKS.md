@@ -29,10 +29,10 @@ Mean degree under the earlier and corrected builders, same data.
 
 | Data | HVG before | HVG after | NVG before | NVG after |
 | --- | ---: | ---: | ---: | ---: |
-| EIA electricity, 350,053 monthly series | 3.680 | 3.374 | n/a | 7.532 |
+| EIA electricity, 350,053 monthly series | 3.680 | 3.374 | n/a | 7.530 |
 | North Dakota wells, monthly oil, 500 wells | 3.567 | 3.470 | 11.029 | 10.182 |
 | North Dakota wells, days on production, 500 wells | 3.163 | 2.973 | 20.778 | 3.795 |
-| ERCOT demand-side load, 15-minute, 1,727 points | 3.860 | 3.767 | 27.109 | 27.041 |
+| ERCOT demand-side load, 15-minute, 1,727 points | 3.860 | 3.767 | 27.109 | 27.004 |
 | Morocco daily load, 619 points, no repeated values | 3.990 | 3.990 | 8.262 | 8.262 |
 
 The last four come from
@@ -43,9 +43,11 @@ run through the earlier builder for the EIA file.
 
 Not on the failure data tried so far. On C-MAPSS turbofan engines, sensor means,
 slopes and standard deviations separate windows 50 to 75 cycles before failure
-from healthy ones with AUC 0.990, graph features alone reach 0.647, and adding
+from healthy ones with AUC 0.990, graph features alone reach 0.639, and adding
 them does not help. On CWRU bearings NVG features detect damage under unknown
-sensor gain, and so do two autocorrelations and permutation entropy. Tables,
+sensor gain, and so do two autocorrelations and permutation entropy. On 3,822
+energy series the skew of monthly steps finds nonlinearity in about two to six times
+as many as graph irreversibility. Tables,
 error rates of the significance tests and limits are in
 `docs/methods/inference.rst`, scripts in `benchmarks/science`.
 
@@ -57,23 +59,23 @@ two cores, before and after the move to the Rust core.
 | Case | Series | n | Before (ms) | After (ms) | Ratio |
 | --- | --- | ---: | ---: | ---: | ---: |
 | HVG | noise | 10,000 | 21.9 | 0.22 | 100x |
-| NVG | noise | 10,000 | 735.3 | 0.96 | 763x |
-| HVG | noise | 100,000 | 548.7 | 2.72 | 201x |
-| HVG | walk | 10,000 | 22.8 | 0.26 | 88x |
-| NVG | walk | 10,000 | 3,916.9 | 2.95 | 1,329x |
-| HVG | walk | 100,000 | 591.2 | 2.89 | 205x |
-| HVG | trend | 10,000 | 23.0 | 0.23 | 101x |
-| NVG | trend | 10,000 | 767.2 | 1.43 | 537x |
-| HVG | trend | 100,000 | 264.0 | 2.42 | 109x |
-| HVG | quantized | 10,000 | 25.9 | 0.20 | 131x |
-| NVG | quantized | 10,000 | 1,377.1 | 1.53 | 899x |
-| HVG | quantized | 100,000 | 268.9 | 2.24 | 120x |
-| windows hvg 256/16 | quantized | 100,000 | 221.5 | 25.36 | 9x |
-| windows nvg 256/16 | quantized | 100,000 | 389.8 | 96.80 | 4x |
+| NVG | noise | 10,000 | 735.3 | 1.12 | 657x |
+| HVG | noise | 100,000 | 548.7 | 2.60 | 211x |
+| HVG | walk | 10,000 | 22.8 | 0.24 | 95x |
+| NVG | walk | 10,000 | 3,916.9 | 3.44 | 1,139x |
+| HVG | walk | 100,000 | 591.2 | 2.67 | 221x |
+| HVG | trend | 10,000 | 23.0 | 0.23 | 100x |
+| NVG | trend | 10,000 | 767.2 | 1.64 | 468x |
+| HVG | trend | 100,000 | 264.0 | 2.40 | 110x |
+| HVG | quantized | 10,000 | 25.9 | 0.20 | 129x |
+| NVG | quantized | 10,000 | 1,377.1 | 1.84 | 748x |
+| HVG | quantized | 100,000 | 268.9 | 2.19 | 123x |
+| windows hvg 256/16 | quantized | 100,000 | 221.5 | 23.56 | 9x |
+| windows nvg 256/16 | quantized | 100,000 | 389.8 | 107.89 | 4x |
 
 NVG here has no horizon limit. The previous version was not run above 10,000
 points for NVG because of its cost, up to 3.9 s at 10,000. The current one
-takes 131 ms for a million points of noise, 708 ms for a random walk and 682 ms
+takes 137 ms for a million points of noise, 842 ms for a random walk and 786 ms
 for a noisy trend. Reproduce with `benchmarks/bench_visibility.py`.
 
 ## Experiments
@@ -139,7 +141,7 @@ Results:
 - Runtime: 16 minutes on two cores, no failures
 - Mean HVG degree 3.374. Of the shortfall from 4, 0.185 comes from short series,
   0.224 from repeated values and 0.216 from order (`benchmarks/science/elec_ties.py`)
-- Mean NVG degree 7.532
+- Mean NVG degree 7.530
 
 See `experiments/elec-full-dataset/README.md`.
 
@@ -265,6 +267,6 @@ After: Scales to 88k+ points, zero failures, predictable linear scaling
 
 ---
 
-Last Updated: December 2025  
+Last updated December 2026  
 Location: `experiments/` directory and `docs/benchmarks/`
 
