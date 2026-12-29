@@ -73,6 +73,13 @@ See `docs/methods/causal_discovery.rst` for measured error rates and
   and the windows take their edges from one function,
   `core.visibility.edges.visibility_edges`. Checked against the definition on
   tied series and against `ts2vg`.
+- **NVG was wrong for decimal data.** `[0.2, 0.3, 0.4]` and `[2, 3, 4]` gave
+  different graphs, because 0.1 has no exact binary form and points on a line
+  missed it by rounding. Of 300 random walks at one decimal, 279 had a wrong edge,
+  about 1.4% of edges in all. Slopes are now compared within their rounding error,
+  in the Rust and numba solvers, windows and cross-visibility. All 900 walks tried
+  at one to three decimals match exact arithmetic. In the EIA file 4.4% of 350,053
+  series lose links, and none gains one. NVG takes up to a third longer.
 - **`temporal_asymmetry_index` was always zero.** It subtracted a score from
   the same score on the reversed series, and that score does not change under
   reversal. It is now the Jensen-Shannon divergence between the in-degree and
@@ -142,6 +149,10 @@ See `docs/methods/causal_discovery.rst` for measured error rates and
   without saying so. It now raises `ValueError`.
 
 ### Added
+- **`NVG().build(x, t=times)`** for uneven sampling, with numbers or dates.
+- **`docs/energy.rst`** and `examples/energy_gallery.py`, a worked guide on ERCOT and
+  EIA data. `benchmarks/science/energy.py` tests 3,822 energy series against linear
+  noise. The skew of monthly steps finds more than the graph features do.
 - `SINDyResult.predict()`, `jacobian()` and `simulate()` work on every fit.
   `sindy_jacobian_network` used to fail with the Rust backend.
 - **`ts2net.window_features()`** computes nine graph features per window, ten

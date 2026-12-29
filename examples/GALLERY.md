@@ -2,6 +2,20 @@
 
 Copy-paste entry points. Each example is runnable from the repo root with `uv run python …`.
 
+## Energy
+
+Real data, four figures and what each one does and does not show. The guide is
+[docs/energy.rst](../docs/energy.rst).
+
+| | |
+| --- | --- |
+| ![Sight lines](images/energy_sight_lines.png) | ![Rounding](images/energy_rounding.png) |
+| Six hours of ERCOT load | Coarser meters lower the degree |
+| ![Fuels](images/energy_fuels.png) | ![Plants](images/energy_study.png) |
+| U.S. generation against linear copies | 1,052 plants, graph against skew |
+
+`python examples/energy_gallery.py` draws all four.
+
 ## Core (15 minutes)
 
 | Example | What you learn |

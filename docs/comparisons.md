@@ -11,9 +11,10 @@ How ts2net relates to common tools — and when to combine them.
 | **sktime** | Forecasting & classification pipelines | Export graph features into sktime-compatible arrays |
 | **matrix profile** | Motif/discord discovery | `similarity_network(..., method="matrix_profile")` |
 
-**When graphs win:** classification where temporal *shape* or recurrence structure differs by class (see `benchmarks/when_graphs_win.md`).
-
-**When tables win:** smooth, low-dimensional series where mean/variance/spectral bands suffice.
+**Try the simple statistics first.** On turbofan engines, bearings and 3,822 energy
+series they did as well as graph features or better (see `methods/inference.rst` and
+`energy.rst`). Graph features matched them where order changes and values do not, as
+when noise turns to chaos.
 
 ## ts2net vs NetworkX
 

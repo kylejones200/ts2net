@@ -1,0 +1,8 @@
+group,series,median_months,irreversibility,control_irreversibility,degree_entropy,control_degree_entropy,avg_clustering,control_avg_clustering,asymmetry,control_asymmetry,sharp_rises,sharp_falls,only_graph,only_asymmetry
+Retail price,247,298,0.053,0.065,0.101,0.069,0.113,0.036,0.275,0.036,0.178,0.097,0.032,0.255
+Retail sales,243,298,0.049,0.021,0.029,0.045,0.053,0.025,0.189,0.016,0.078,0.111,0.037,0.177
+Fuel cost to generators,122,214,0.115,0.016,0.082,0.033,0.09,0.041,0.205,0.057,0.09,0.115,0.057,0.148
+"Generation, state and region",1500,298,0.079,0.045,0.065,0.042,0.103,0.053,0.309,0.055,0.208,0.101,0.05,0.28
+"Generation, single plants",1500,264,0.123,0.047,0.094,0.047,0.113,0.051,0.313,0.052,0.209,0.104,0.061,0.251
+Fuel stocks,27,214,0.333,0.074,0.074,0.0,0.111,0.037,0.593,0.074,0.222,0.37,0.037,0.296
+"Oil rate, single wells",183,78,0.06,0.055,0.071,0.071,0.06,0.06,0.366,0.082,0.295,0.071,0.044,0.35

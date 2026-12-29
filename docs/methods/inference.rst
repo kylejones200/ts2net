@@ -151,9 +151,9 @@ for the random forest
    "Slopes and standard deviations", "0.670", "0.817", "0.974", "0.999", "1.000"
    "Both of the above", "0.693", "0.872", "0.990", "1.000", "1.000"
    "HVG features", "0.537", "0.562", "0.654", "0.746", "0.890"
-   "NVG features", "0.482", "0.470", "0.490", "0.547", "0.601"
-   "HVG and NVG", "0.520", "0.554", "0.647", "0.737", "0.878"
-   "Everything", "0.671", "0.861", "0.985", "1.000", "1.000"
+   "NVG features", "0.481", "0.471", "0.486", "0.535", "0.587"
+   "HVG and NVG", "0.518", "0.549", "0.639", "0.735", "0.874"
+   "Everything", "0.675", "0.862", "0.987", "1.000", "1.000"
 
 Adding graph features to the simple ones never raised the score for either
 model, and lowered it by up to 0.05. The faults in this simulation appear first
@@ -173,7 +173,7 @@ chance is 0.33. Random forest
    "Autocorrelation, permutation entropy, asymmetry", "1.000", "0.287"
    "All simple", "1.000", "0.300"
    "HVG", "0.943", "0.240"
-   "NVG", "1.000", "0.242"
+   "NVG", "1.000", "0.249"
    "Everything", "1.000", "0.289"
 
 NVG features detect damage under unknown gain, and so do two autocorrelations
@@ -199,6 +199,30 @@ The graph features win nowhere. They cannot tell a series from its reverse,
 because ``irreversibility`` has the same value for both. They match the best simple statistic when noise
 turns to chaos with the same values. Their case rests on that kind of change and on
 interpretation, not on detection rates.
+
+Is energy data more than linear noise?
+--------------------------------------
+
+Yes, and a plain statistic shows it better than a graph does.
+``benchmarks/science/energy.py`` takes monthly EIA series and North Dakota wells,
+removes trend and season, and tests each against linear copies of itself. Share of
+series flagged at 5%, with one linear copy of each as the control
+
+.. csv-table::
+   :header: "Series", "Count", "Graph irreversibility", "Control", "Skew of steps", "Control", "Sharp rises", "Sharp falls"
+
+   "Retail price", "247", "0.053", "0.065", "0.275", "0.036", "0.178", "0.097"
+   "Retail sales", "243", "0.049", "0.021", "0.189", "0.016", "0.078", "0.111"
+   "Fuel cost to generators", "122", "0.115", "0.016", "0.205", "0.057", "0.090", "0.115"
+   "Generation, state and region", "1,500", "0.079", "0.045", "0.309", "0.055", "0.208", "0.101"
+   "Generation, single plants", "1,500", "0.123", "0.047", "0.313", "0.052", "0.209", "0.104"
+   "Fuel stocks", "27", "0.333", "0.074", "0.593", "0.074", "0.222", "0.370"
+   "Oil rate, single wells", "183", "0.060", "0.055", "0.366", "0.082", "0.295", "0.071"
+
+Skew flags about two to six times as many series as graph irreversibility. Degree
+entropy and clustering flag at most 12% of any group. Series in a group share
+regions, fuels and weather, so these shares describe the group and are not
+independent trials. Results by fuel and figures are in :doc:`../energy`.
 
 What lowers the mean degree in the EIA data
 -------------------------------------------
@@ -226,6 +250,7 @@ Reproduce
    python benchmarks/science/calibration.py
    CWRU_DIR=... CMAPSS_DIR=... python benchmarks/science/evidence.py
    ELEC_DATA_PATH=... python benchmarks/science/elec_ties.py
+   ELEC_DATA_PATH=... WELLS_PATH=... python benchmarks/science/energy.py
 
 Results are stored in ``benchmarks/science/results``. The data sets are not
 redistributed.

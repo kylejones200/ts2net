@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "ts2net"
 version = "0.10.0"
-description = "Time series to network conversion and analysis"
+description = "Visibility graphs, recurrence and transition networks for time series, with calibrated tests and a Rust core"
 readme = "README.md"
 requires-python = ">=3.12"
 license = {file = "LICENSE"}

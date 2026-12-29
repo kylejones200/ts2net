@@ -1,0 +1,7 @@
+group,series,median_months,irreversibility,control_irreversibility,degree_entropy,control_degree_entropy,avg_clustering,control_avg_clustering,asymmetry,control_asymmetry,sharp_rises,sharp_falls,only_graph,only_asymmetry
+Hydro,300,288,0.143,0.04,0.083,0.07,0.157,0.027,0.35,0.043,0.28,0.07,0.057,0.263
+Wind,275,203,0.055,0.065,0.065,0.04,0.087,0.025,0.251,0.047,0.12,0.131,0.044,0.24
+Natural gas,192,288,0.083,0.042,0.083,0.068,0.151,0.057,0.354,0.036,0.151,0.203,0.026,0.297
+Distillate oil,151,288,0.093,0.093,0.159,0.053,0.053,0.033,0.325,0.026,0.212,0.113,0.033,0.265
+Landfill gas,101,228,0.228,0.03,0.119,0.059,0.079,0.059,0.465,0.03,0.248,0.218,0.079,0.317
+Nuclear,33,298,0.364,0.061,0.121,0.03,0.091,0.061,0.212,0.061,0.182,0.03,0.242,0.091

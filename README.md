@@ -5,7 +5,56 @@
 [![Tests](https://github.com/kylejones200/ts2net/workflows/Tests/badge.svg)](https://github.com/kylejones200/ts2net/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-Time series to networks. Clean API for visibility graphs, recurrence networks, and transition networks.
+Turn a time series into a network, and find out whether the network says anything.
+
+ts2net builds visibility graphs, recurrence networks and transition networks, with
+the heavy work in Rust. It is made for measured data, which is rounded, repeated,
+unevenly sampled and has gaps.
+
+- **Rounded data is handled exactly.** Repeated values and points on a line block the
+  view, as the published definitions say. `[0.2, 0.3, 0.4]` and `[2, 3, 4]` give the
+  same graph.
+- **A baseline that knows about repeats.** The textbook mean degree of 4 holds for
+  values that never repeat. `hvg_expected_edges(x)` gives the exact expectation for
+  yours.
+- **Tests with measured error rates.** `visibility_test` asks whether a graph shows
+  more than autocorrelation would. How often it raises a false alarm is
+  [measured and published](https://github.com/kylejones200/ts2net/blob/main/docs/methods/inference.rst).
+- **Plain answers about when not to use it.** On engine, bearing and energy data,
+  simple statistics did as well as graph features or better overall. The comparisons are in
+  the repository.
+
+```python
+import pandas as pd
+from ts2net import HVG
+from ts2net.stats import hvg_expected_edges, visibility_test
+
+URL = "https://raw.githubusercontent.com/kylejones200/datasets/main/power/ercot-load/ercot_load_data.csv"
+load = pd.read_csv(URL)["values"].to_numpy()
+
+2 * HVG().build(load).n_edges / len(load)     # 3.77 links per reading
+2 * hvg_expected_edges(load) / len(load)      # 3.98 for the same values shuffled
+visibility_test(load).to_pandas()             # against linear noise of the same spectrum
+```
+
+[![Mean degree of ERCOT load recorded ever more coarsely](https://raw.githubusercontent.com/kylejones200/ts2net/main/examples/images/energy_rounding.png)](https://github.com/kylejones200/ts2net/blob/main/docs/energy.rst)
+
+The same load, recorded more coarsely, loses links without any change in the grid.
+[Energy data, worked through](https://github.com/kylejones200/ts2net/blob/main/docs/energy.rst) takes ERCOT and EIA series from first
+graph to tested claim. More examples are in the [gallery](https://github.com/kylejones200/ts2net/blob/main/examples/GALLERY.md).
+
+> There is also an R package named ts2net, by Leonardo N. Ferreira. It came first and
+> covers the same families of network. This one is a separate Python and Rust
+> project. Its multivariate module follows that work, cited below.
+
+### Other packages
+
+| Look at | When you want |
+| --- | --- |
+| [ts2net for R](https://github.com/lnferreira/ts2net) | the same families of network, in R |
+| [ts2vg](https://github.com/CarlosBergillos/ts2vg) | visibility graphs alone, in many weighted and directed variants |
+| [pyunicorn](https://github.com/pik-copan/pyunicorn) | recurrence analysis and climate networks in depth |
+| [tigramite](https://github.com/jakobrunge/tigramite) | causal discovery beyond linear lagged links |
 
 ## Install
 
@@ -30,7 +79,7 @@ uv pip install "ts2net[pipeline]"
 # Structural decomposition (BSTS)
 uv pip install "ts2net[bsts]"
 
-# Performance acceleration (Numba)
+# Numba fallback solvers
 uv pip install "ts2net[speed]"
 
 # All optional features
@@ -43,7 +92,7 @@ uv pip install "ts2net[all]"
 | `[pipeline]` | click, pyyaml, polars, pyarrow | `ts2net run`, Parquet ingestion |
 | `[bsts]` | statsmodels | Structural decomposition |
 | `[polars]` | polars, pyarrow | Polars-only ingestion (subset of pipeline) |
-| `[speed]` | numba | 100–180× visibility graph speedup |
+| `[speed]` | numba | Fallback solvers where the Rust core cannot be built |
 | `[all]` | everything above + dtw, cnn, examples, viz | Full development setup |
 
 ### Development Installation
@@ -68,7 +117,7 @@ uv run maturin develop --release
 # Using uv
 uv pip install "ts2net[pipeline]"   # CLI + Parquet pipeline
 uv pip install "ts2net[bsts]"       # BSTS decomposition
-uv pip install "ts2net[speed]"      # Performance acceleration (Numba)
+uv pip install "ts2net[speed]"      # Numba fallback solvers
 uv pip install "ts2net[dtw]"        # DTW distance (tslearn)
 uv pip install "ts2net[examples]"   # Example dependencies
 uv pip install "ts2net[all]"        # All optional features
@@ -244,6 +293,9 @@ from ts2net import NVG
 nvg = NVG(weighted=False, limit=5000, max_edges=1_000_000, output="degrees")
 nvg.build(x)
 
+# Uneven sampling, with numbers or dates
+NVG().build(x, t=timestamps)
+
 # Or with memory limit
 nvg = NVG(limit=2000, max_memory_mb=100)  # Caps at ~100MB
 nvg.build(x)
@@ -326,7 +378,7 @@ coupling_test(x, y).p_value        # against time-shifted copies
 
 Measured error rates, and a comparison with simple statistics on engine and
 bearing data that the graph features do not win, are in
-[docs/methods/inference.rst](docs/methods/inference.rst).
+[docs/methods/inference.rst](https://github.com/kylejones200/ts2net/blob/main/docs/methods/inference.rst).
 
 ## Multivariate
 
@@ -354,11 +406,11 @@ in parallel where it pays. Nothing extra to install. Median times on two cores:
 
 | | 10,000 points | 100,000 points | 1,000,000 points |
 | --- | ---: | ---: | ---: |
-| HVG, noise | 0.2 ms | 2.7 ms | 32 ms |
-| NVG, noise, no limit | 1.0 ms | 11 ms | 131 ms |
-| NVG, random walk, no limit | 3.0 ms | 39 ms | 708 ms |
+| HVG, noise | 0.2 ms | 2.6 ms | 35 ms |
+| NVG, noise, no limit | 1.1 ms | 10 ms | 137 ms |
+| NVG, random walk, no limit | 3.4 ms | 51 ms | 842 ms |
 
-Method and comparison with earlier versions are in [BENCHMARKS.md](BENCHMARKS.md).
+Method and comparison with earlier versions are in [BENCHMARKS.md](https://github.com/kylejones200/ts2net/blob/main/BENCHMARKS.md).
 
 ## API
 
@@ -415,7 +467,7 @@ Ferreira, L.N. (2024). From time series to networks in R with the ts2net package
 
 ## Contributing
 
-Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+Contributions are welcome! See [CONTRIBUTING.md](https://github.com/kylejones200/ts2net/blob/main/CONTRIBUTING.md) for guidelines.
 
 ## Case Study
 

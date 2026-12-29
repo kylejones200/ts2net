@@ -51,6 +51,7 @@ Contents:
    :caption: Guide
 
    usage
+   energy
    examples
    adoption
    references
