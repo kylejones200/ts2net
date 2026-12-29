@@ -32,6 +32,15 @@ from .null_models import (
     NetworkSignificanceResult,
 )
 
+from .visibility_inference import (
+    CouplingTest,
+    VisibilityTest,
+    coupling_test,
+    degree_exponent,
+    hvg_expected_edges,
+    visibility_test,
+)
+
 from .threshold_sensitivity import threshold_sensitivity_sweep
 
 __all__ = [
@@ -57,4 +66,10 @@ __all__ = [
     'compute_zscore',
     'NetworkSignificanceResult',
     'threshold_sensitivity_sweep',
+    'visibility_test',
+    'VisibilityTest',
+    'coupling_test',
+    'CouplingTest',
+    'hvg_expected_edges',
+    'degree_exponent',
 ]

@@ -150,6 +150,60 @@ fn cross_visibility_edges(
     Ok(edges.into_pyarray(py).unbind())
 }
 
+fn visibility(name: &str) -> PyResult<graphs::Visibility> {
+    match name {
+        "hvg" => Ok(graphs::Visibility::Horizontal),
+        "nvg" => Ok(graphs::Visibility::Natural),
+        other => Err(PyValueError::new_err(format!(
+            "method must be 'hvg' or 'nvg', got {other:?}"
+        ))),
+    }
+}
+
+/// Features of surrogates of `x`, shaped `[count, n_features]`, with names.
+/// `values`, sorted ascending, replaces each surrogate's values by rank.
+#[pyfunction]
+#[pyo3(signature = (x, kind, count, seed, values=None, method="hvg", limit=None, path_length=false, iterations=100))]
+#[allow(clippy::too_many_arguments)]
+fn surrogate_features(
+    py: Python<'_>,
+    x: PyReadonlyArray1<f64>,
+    kind: &str,
+    count: usize,
+    seed: u64,
+    values: Option<PyReadonlyArray1<f64>>,
+    method: &str,
+    limit: Option<u64>,
+    path_length: bool,
+    iterations: usize,
+) -> PyResult<(Py<PyArray2<f64>>, Vec<&'static str>)> {
+    let kind = match kind {
+        "shuffle" => graphs::Surrogate::Shuffle,
+        "phase" => graphs::Surrogate::Phase,
+        "iaaft" => graphs::Surrogate::Iaaft(iterations),
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "kind must be 'shuffle', 'phase' or 'iaaft', got {other:?}"
+            )))
+        }
+    };
+    let method = visibility(method)?;
+    let x = x.as_array().to_vec();
+    let values = values.map(|v| v.as_array().to_vec());
+    let lim = limit.map(|l| l as usize);
+    let flat = py
+        .detach(|| {
+            graphs::surrogate_features(
+                &x, values.as_deref(), kind, count, seed, method, lim, path_length,
+            )
+        })
+        .map_err(PyValueError::new_err)?;
+    let mut names = graphs::WINDOW_FEATURES.to_vec();
+    names.push("lag1_autocorrelation");
+    let table = Array2::from_shape_vec((count, names.len()), flat).expect("one row per surrogate");
+    Ok((table.into_pyarray(py).unbind(), names))
+}
+
 /// Features of every window, shaped `[n_windows, n_features]`, with the names
 /// of the columns.
 #[pyfunction]
@@ -163,15 +217,7 @@ fn window_features(
     limit: Option<u64>,
     path_length: bool,
 ) -> PyResult<(Py<PyArray2<f64>>, Vec<&'static str>)> {
-    let method = match method {
-        "hvg" => graphs::Visibility::Horizontal,
-        "nvg" => graphs::Visibility::Natural,
-        other => {
-            return Err(PyValueError::new_err(format!(
-                "method must be 'hvg' or 'nvg', got {other:?}"
-            )))
-        }
-    };
+    let method = visibility(method)?;
     let view = y.as_array();
     // Borrow the caller's buffer; copy only if it is strided.
     let data = view.as_standard_layout();
@@ -646,6 +692,7 @@ fn ts2net_rs(m: &pyo3::Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(nvg_edges_capped, m)?)?;
     m.add_function(wrap_pyfunction!(cross_visibility_edges, m)?)?;
     m.add_function(wrap_pyfunction!(window_features, m)?)?;
+    m.add_function(wrap_pyfunction!(surrogate_features, m)?)?;
     m.add_function(wrap_pyfunction!(cdist_dtw, m)?)?;
     m.add_function(wrap_pyfunction!(cdist_dtw_rectangular, m)?)?;
     m.add_function(wrap_pyfunction!(knn, m)?)?;

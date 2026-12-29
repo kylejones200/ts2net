@@ -14,4 +14,6 @@ pub use visibility::{
     cross_visibility_edges, hvg_degrees, hvg_edges, hvg_edges_within, nvg_degrees,
     nvg_edges_capped, nvg_edges_sweepline, nvg_edges_within, within_horizon,
 };
-pub use windows::{window_count, window_features, Visibility, WINDOW_FEATURES};
+pub use windows::{
+    surrogate_features, window_count, window_features, Surrogate, Visibility, WINDOW_FEATURES,
+};

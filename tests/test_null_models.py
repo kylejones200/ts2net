@@ -103,8 +103,9 @@ class TestZScoreComputation:
         z_score, null_mean, null_std = compute_zscore(observed, null_values)
         
         assert null_mean == 5.0
-        assert null_std >= 1e-12  # Should be clamped to avoid division by zero
-        assert isinstance(z_score, float)
+        assert null_std == 0.0
+        assert z_score == 0.0
+        assert compute_zscore(6.0, null_values)[0] == np.inf
 
 
 class TestNetworkMetricSignificance:

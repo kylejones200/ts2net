@@ -58,6 +58,10 @@ EXPERIMENTAL: frozenset[str] = frozenset(
         "multichannel_visibility",
         "joint_recurrence",
         "cross_visibility",
+        "visibility_test",
+        "coupling_test",
+        "degree_exponent",
+        "hvg_expected_edges",
         "pc_algorithm",
         "fci_algorithm",
     }

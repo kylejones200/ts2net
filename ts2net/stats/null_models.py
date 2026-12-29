@@ -8,6 +8,7 @@ properties against null distributions.
 
 from __future__ import annotations
 
+import warnings
 from typing import Callable, Dict, List, Literal, Optional, Union, Any
 from dataclasses import dataclass
 import numpy as np
@@ -37,7 +38,7 @@ class NetworkSignificanceResult:
     z_score : float
         Z-score: (observed - mean) / std
     p_value : float
-        Two-tailed p-value (approximate, based on normal distribution)
+        Two-tailed p-value, from the rank of the data among the surrogates
     n_surrogates : int
         Number of surrogates used
     surrogate_method : str
@@ -45,7 +46,7 @@ class NetworkSignificanceResult:
     significant : bool
         Whether the result is significant at alpha=0.05 (two-tailed)
     confidence_interval : tuple[float, float]
-        95% confidence interval for the metric under the null
+        Central ``1 - alpha`` interval of the metric over the surrogates
     """
     
     metric_name: str
@@ -223,13 +224,57 @@ def compute_zscore(
     null_mean = float(np.mean(null_values))
     null_std = float(np.std(null_values, ddof=ddof))
     
-    # Avoid division by zero
-    if null_std < 1e-12:
-        null_std = 1e-12
-    
-    z_score = (observed - null_mean) / null_std
+    if null_std <= 1e-12 * (1.0 + abs(null_mean)):
+        # Every surrogate agrees. The data either agree too or are off the scale.
+        same = np.isclose(observed, null_mean, rtol=1e-9, atol=1e-12)
+        z_score = 0.0 if same else float(np.copysign(np.inf, observed - null_mean))
+    else:
+        z_score = (observed - null_mean) / null_std
     
     return z_score, null_mean, null_std
+
+
+def _judge(
+    name: str,
+    observed: float,
+    null_values: NDArray[np.float64],
+    method: str,
+    alpha: float,
+) -> NetworkSignificanceResult:
+    """Place an observed metric within its null distribution, by rank."""
+    z_score, null_mean, null_std = compute_zscore(observed, null_values)
+    # The data count as one of the draws, so p is never zero (Phipson & Smyth
+    # 2010). The slack keeps rounding from splitting equal values.
+    slack = 1e-9 * (1.0 + abs(observed))
+    above = np.count_nonzero(null_values >= observed - slack)
+    below = np.count_nonzero(null_values <= observed + slack)
+    n = len(null_values)
+    p_value = min(1.0, 2.0 * (1 + min(above, below)) / (n + 1))
+    low, high = np.quantile(null_values, [alpha / 2, 1 - alpha / 2])
+    return NetworkSignificanceResult(
+        metric_name=name,
+        observed_value=observed,
+        null_mean=null_mean,
+        null_std=null_std,
+        z_score=z_score,
+        p_value=p_value,
+        n_surrogates=n,
+        surrogate_method=method,
+        significant=p_value < alpha,
+        confidence_interval=(float(low), float(high)),
+        alpha=alpha,
+    )
+
+
+def _warn_if_ties_are_lost(x: NDArray[np.float64], method: str) -> None:
+    if method == "phase" and len(np.unique(x)) < len(x):
+        warnings.warn(
+            "phase surrogates do not repeat values and x does, so any metric "
+            "that notices ties will look significant; use method='iaaft' or "
+            "ts2net.stats.visibility_test",
+            UserWarning,
+            stacklevel=3,
+        )
 
 
 def compute_network_metric_significance(
@@ -287,6 +332,7 @@ def compute_network_metric_significance(
     if rng is None:
         rng = np.random.default_rng()
     
+    _warn_if_ties_are_lost(np.asarray(x), method)
     # Compute observed metric
     observed_value = float(metric_fn(x))
     
@@ -296,36 +342,7 @@ def compute_network_metric_significance(
         x_surr = generate_surrogate(x, method=method, rng=rng, **kwargs)
         null_values[i] = float(metric_fn(x_surr))
     
-    # Compute z-score
-    z_score, null_mean, null_std = compute_zscore(observed_value, null_values)
-    
-    # Compute p-value (two-tailed, approximate from normal distribution)
-    from scipy import stats as sp_stats
-    p_value = 2 * (1 - sp_stats.norm.cdf(abs(z_score)))
-    
-    # Determine significance
-    significant = p_value < alpha
-    
-    # Compute confidence interval (95% by default, but use alpha)
-    ci_level = 1 - alpha
-    z_crit = sp_stats.norm.ppf(1 - alpha / 2)
-    ci_lower = null_mean - z_crit * null_std
-    ci_upper = null_mean + z_crit * null_std
-    confidence_interval = (ci_lower, ci_upper)
-    
-    return NetworkSignificanceResult(
-        metric_name=metric_name,
-        observed_value=observed_value,
-        null_mean=null_mean,
-        null_std=null_std,
-        z_score=z_score,
-        p_value=p_value,
-        n_surrogates=n_surrogates,
-        surrogate_method=method,
-        significant=significant,
-        confidence_interval=confidence_interval,
-        alpha=alpha,
-    )
+    return _judge(metric_name, observed_value, null_values, method, alpha)
 
 
 def compute_multiple_metrics_significance(
@@ -389,6 +406,7 @@ def compute_multiple_metrics_significance(
     if rng is None:
         rng = np.random.default_rng()
     
+    _warn_if_ties_are_lost(np.asarray(x), method)
     # Compute observed metrics
     observed_values = {}
     for name, fn in metric_fns.items():
@@ -405,30 +423,8 @@ def compute_multiple_metrics_significance(
     for name, metric_fn in metric_fns.items():
         null_values = np.array([float(metric_fn(x_surr)) for x_surr in surrogates])
         
-        z_score, null_mean, null_std = compute_zscore(
-            observed_values[name], null_values
-        )
-        
-        from scipy import stats as sp_stats
-        p_value = 2 * (1 - sp_stats.norm.cdf(abs(z_score)))
-        significant = p_value < alpha
-        
-        z_crit = sp_stats.norm.ppf(1 - alpha / 2)
-        ci_lower = null_mean - z_crit * null_std
-        ci_upper = null_mean + z_crit * null_std
-        
-        results[name] = NetworkSignificanceResult(
-            metric_name=name,
-            observed_value=observed_values[name],
-            null_mean=null_mean,
-            null_std=null_std,
-            z_score=z_score,
-            p_value=p_value,
-            n_surrogates=n_surrogates,
-            surrogate_method=method,
-            significant=significant,
-            confidence_interval=(ci_lower, ci_upper),
-            alpha=alpha,
+        results[name] = _judge(
+            name, observed_values[name], null_values, method, alpha
         )
     
     return results

@@ -1,8 +1,12 @@
 //! Visibility-graph features over sliding windows.
 
+use ndarray::Array1;
+use rand::prelude::*;
+use rand::seq::SliceRandom;
 use rayon::prelude::*;
 
 use super::visibility::{hvg_scan, NvgScan};
+use crate::utils::{iaaft, surrogate_phase};
 
 /// Which visibility graph to build in each window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +130,80 @@ fn divergence(counts: &[(usize, usize)]) -> f64 {
         .map(|&(a, b)| 0.5 * (term(a, b) + term(b, a)))
         .sum::<f64>()
         .max(0.0)
+}
+
+/// How [`surrogate_features`] randomises a series.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surrogate {
+    /// Random order: nothing survives but the values.
+    Shuffle,
+    /// Phase randomisation: the spectrum survives, the values do not.
+    Phase,
+    /// Iterative amplitude adjustment: both survive, after this many steps.
+    Iaaft(usize),
+}
+
+/// [`WINDOW_FEATURES`] of `count` surrogates of `x`, one row each, followed by
+/// the lag-1 autocorrelation of the surrogate.
+///
+/// With `values`, sorted ascending, each surrogate is mapped by rank onto
+/// them. That lets the randomisation run on one scale, such as normal scores,
+/// and the graph be built on another. Surrogate `i` depends only on `seed` and
+/// `i`, so the result does not depend on the number of threads.
+#[allow(clippy::too_many_arguments)]
+pub fn surrogate_features(
+    x: &[f64],
+    values: Option<&[f64]>,
+    kind: Surrogate,
+    count: usize,
+    seed: u64,
+    method: Visibility,
+    limit: Option<usize>,
+    path_length: bool,
+) -> Result<Vec<f64>, String> {
+    if x.len() < 2 {
+        return Err("series must have at least 2 samples".to_string());
+    }
+    if values.is_some_and(|v| v.len() != x.len()) {
+        return Err("values must be as long as the series".to_string());
+    }
+    if x.iter().chain(values.unwrap_or(&[])).any(|v| !v.is_finite()) {
+        return Err("series must be finite; drop or fill missing values first".to_string());
+    }
+    let source = Array1::from(x.to_vec());
+    let width = WINDOW_FEATURES.len() + 1;
+    let mut out = vec![f64::NAN; count * width];
+    out.par_chunks_mut(width)
+        .enumerate()
+        .for_each_init(Scratch::default, |scratch, (i, row)| {
+            let seed = seed.wrapping_add((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let mut y = match kind {
+                Surrogate::Shuffle => {
+                    let mut y = x.to_vec();
+                    y.shuffle(&mut StdRng::seed_from_u64(seed));
+                    y
+                }
+                Surrogate::Phase => surrogate_phase(&source, seed),
+                Surrogate::Iaaft(steps) => iaaft(&source, steps, seed),
+            };
+            if let Some(values) = values {
+                let mut order: Vec<usize> = (0..y.len()).collect();
+                order.sort_by(|&a, &b| y[a].total_cmp(&y[b]));
+                for (&at, &v) in order.iter().zip(values) {
+                    y[at] = v;
+                }
+            }
+            scratch.features(&y, method, limit, path_length, row);
+            row[width - 1] = lag1(&y);
+        });
+    Ok(out)
+}
+
+fn lag1(y: &[f64]) -> f64 {
+    let mean = y.iter().sum::<f64>() / y.len() as f64;
+    let power: f64 = y.iter().map(|v| (v - mean) * (v - mean)).sum();
+    let lagged: f64 = y.windows(2).map(|w| (w[0] - mean) * (w[1] - mean)).sum();
+    lagged / power
 }
 
 impl Scratch {
@@ -301,7 +379,6 @@ mod tests {
     use super::*;
     use crate::graphs::{hvg_edges, mean_shortest_path, triangles_per_node};
     use approx::assert_relative_eq;
-    use ndarray::Array1;
 
     fn wave(n: usize) -> Vec<f64> {
         (0..n).map(|i| ((i * i) as f64 * 0.37).sin()).collect()

@@ -3,7 +3,7 @@
     {
       "id": "hvg_mean_degree_gaussian",
       "method": "hvg_mean_degree",
-      "citation": "Lacasa et al. (2008) PNAS — mean HVG degree ≈ 4 for i.i.d. series",
+      "citation": "Luque et al. (2009) Phys. Rev. E 80, 046103 — mean HVG degree ≈ 4 for i.i.d. series",
       "params": {
         "n_trials": 200,
         "n_points": 5000,
@@ -24,7 +24,7 @@
     {
       "id": "visibility_irreversibility_ramp",
       "method": "visibility_irreversibility",
-      "citation": "Lacasa et al. (2012) Sci. Rep. — directed visibility irreversibility",
+      "citation": "Lacasa et al. (2012) Eur. Phys. J. B 85, 217 — directed visibility irreversibility",
       "params": {
         "n_points": 120,
         "min_score": 0.0

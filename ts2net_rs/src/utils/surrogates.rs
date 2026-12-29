@@ -66,7 +66,8 @@ pub fn surrogate_phase(v: &Array1<f64>, seed: u64) -> Vec<f64> {
         .map(|c| (c.re.powi(2) + c.im.powi(2)).sqrt())
         .collect();
     let mut rng = StdRng::seed_from_u64(seed);
-    for k in 1..(n / 2) {
+    // Every frequency strictly between zero and Nyquist, for odd n as well.
+    for k in 1..n.div_ceil(2) {
         let theta: f64 = rng.gen::<f64>() * std::f64::consts::TAU;
         spec[k] = Complex {
             re: mag[k] * theta.cos(),
