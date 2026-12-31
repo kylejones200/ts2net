@@ -1193,10 +1193,13 @@ class TransitionNetwork(SklearnBuildMixin):
 
         Returns
         -------
-        G : nx.Graph or nx.DiGraph
+        G : nx.DiGraph
+            Nodes are the symbolic states from ``states``. Edge weights are
+            transition counts.
         """
         self._ensure_built()
-        return self._graph.as_networkx(force=force)
+        graph = self._graph.as_networkx(force=force)
+        return nx.relabel_nodes(graph, dict(enumerate(self.states)), copy=True)
 
 
 # Factory function

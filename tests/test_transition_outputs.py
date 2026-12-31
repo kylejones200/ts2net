@@ -10,6 +10,7 @@ import pytest
 
 from ts2net import HVG, RecurrenceNetwork, TransitionNetwork, build_windows
 from ts2net.config import TransitionConfig
+from ts2net.core.graph import Graph
 from ts2net.core.transition import TransitionNetwork as PartitionNetwork
 from ts2net.core.transition import ordinal_patterns
 from ts2net.factory import create_graph_builder
@@ -93,7 +94,38 @@ def test_nodes_are_patterns_and_weights_are_counts(series):
     assert found == expected
     dense = tn.adjacency_matrix(format="dense")
     assert dense.shape == (6, 6) and dense.sum() == 197
-    assert tn.as_networkx().number_of_nodes() == 6
+    graph = tn.as_networkx()
+    assert graph.number_of_nodes() == 6
+    assert set(graph.nodes) == set(tn.states)
+    assert not any(isinstance(node, (int, np.integer)) for node in graph.nodes)
+    assert graph.number_of_edges() == tn.n_edges
+    assert all("weight" in data for *_, data in graph.edges(data=True))
+
+
+def test_as_networkx_keeps_pattern_nodes_and_weights():
+    """Issue 1: integer IDs must not sit beside the symbolic nodes."""
+    x = np.array([0.5, 0.3, 0.7, 0.2, 0.8, 0.4, 0.9])
+    tn = TransitionNetwork(symbolizer="ordinal", order=2).build(x)
+    graph = tn.as_networkx()
+    assert tn.states == [(1, 0), (0, 1)]
+    assert set(graph.nodes) == {(1, 0), (0, 1)}
+    assert graph.number_of_nodes() == tn.n_nodes == 2
+    assert graph[(1, 0)][(0, 1)]["weight"] == 3
+    assert graph[(0, 1)][(1, 0)]["weight"] == 2
+    fitted = TransitionNetwork(symbolizer="ordinal", order=2).fit_transform(x)
+    assert set(fitted.nodes) == set(graph.nodes)
+    assert fitted[(1, 0)][(0, 1)]["weight"] == 3
+
+
+def test_labeled_edges_do_not_gain_integer_isolates():
+    graph = Graph(
+        edges=[((1, 0), (0, 1), 3.0), ((0, 1), (1, 0), 2.0)],
+        n_nodes=2,
+        directed=True,
+        weighted=True,
+    ).as_networkx()
+    assert set(graph.nodes) == {(1, 0), (0, 1)}
+    assert graph.number_of_nodes() == 2
 
 
 def test_memory_chains_symbols(series):

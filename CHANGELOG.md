@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-31
+
+### Fixed
+- **`TransitionNetwork.as_networkx()` no longer mixes two node sets.** Edges
+  used symbolic labels while the converter also added integer nodes
+  `0 .. n-1`, so the graph contained isolated extras. Nodes are now the
+  symbolic states, and edge weights keep the transition counts.
+
+### Removed
+- **Plotly views.** Interactive network plots used Plotly. Plotting now uses
+  the matplotlib functions already in `ts2net.viz`. The `[viz]` extra is gone.
+
 ## [0.10.0] - 2026-12-29
 
 The first release on PyPI that can be imported. It also changes results for
@@ -670,7 +682,8 @@ See `docs/methods/causal_discovery.rst` for measured error rates and
 - Project structure optimized for distribution
 - Documentation setup with Sphinx
 
-[Unreleased]: https://github.com/kylejones200/ts2net/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/kylejones200/ts2net/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/kylejones200/ts2net/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/kylejones200/ts2net/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/kylejones200/ts2net/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/kylejones200/ts2net/releases/tag/v0.8.0

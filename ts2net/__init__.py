@@ -168,7 +168,7 @@ if TYPE_CHECKING:
     from .viz import plot_series_with_events as plot_series_with_events
     from .viz import plot_window_feature_map as plot_window_feature_map
 
-__version__ = "0.10.0"
+__version__ = "0.10.1"
 
 _EXPORTS = {
     "api": (

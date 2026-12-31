@@ -93,7 +93,7 @@ uv pip install "ts2net[all]"
 | `[bsts]` | statsmodels | Structural decomposition |
 | `[polars]` | polars, pyarrow | Polars-only ingestion (subset of pipeline) |
 | `[speed]` | numba | Fallback solvers where the Rust core cannot be built |
-| `[all]` | everything above + dtw, cnn, examples, viz | Full development setup |
+| `[all]` | everything above + dtw, examples | Full development setup |
 
 ### Development Installation
 

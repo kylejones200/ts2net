@@ -25,7 +25,7 @@ def test_unknown_name():
 def test_heavy_packages_wait_until_used():
     code = (
         "import sys, ts2net;"
-        "heavy = {'matplotlib', 'sklearn', 'statsmodels', 'plotly', 'polars'};"
+        "heavy = {'matplotlib', 'sklearn', 'statsmodels', 'polars'};"
         "print(sorted(heavy & set(sys.modules)));"
         "ts2net.stats.visibility_test;"
         "print(ts2net.ccm.__name__, callable(ts2net.ccm))"

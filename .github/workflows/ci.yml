@@ -86,7 +86,7 @@ jobs:
         run: |
           uv build --wheel -o /tmp/docs-wheel
           uv venv --python "$(uv run python -c "import sys; print(sys.executable)")" /tmp/docs-env
-          uv pip install --python /tmp/docs-env/bin/python -r docs/requirements.txt statsmodels plotly polars /tmp/docs-wheel/*.whl
+          uv pip install --python /tmp/docs-env/bin/python -r docs/requirements.txt statsmodels polars /tmp/docs-wheel/*.whl
           cd docs && /tmp/docs-env/bin/python -m sphinx -W --keep-going -b html . /tmp/docs-html
       - name: Examples run
         env:

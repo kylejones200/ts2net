@@ -341,14 +341,24 @@ class Graph:
             G = nx.DiGraph()
         else:
             G = nx.Graph()
-        
-        G.add_nodes_from(range(self.n_nodes))
-        
+
+        nmap = self._node_index_map()
+        if nmap is None:
+            # Integer IDs, including isolates that never appear in an edge.
+            G.add_nodes_from(range(self.n_nodes))
+        else:
+            # Edges already carry the real node labels. Adding range(n) as well
+            # used to leave a second set of isolated integer nodes.
+            nodes = [None] * len(nmap)
+            for node, index in nmap.items():
+                nodes[index] = node
+            G.add_nodes_from(nodes)
+
         if self.weighted:
             G.add_weighted_edges_from(self.edges)
         else:
             G.add_edges_from(self.edges)
-        
+
         return G
     
     def network_metrics(
