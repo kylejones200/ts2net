@@ -95,6 +95,7 @@ dev = [
     "isort>=5.12",
     "sphinx>=4.0.0",
     "sphinx-rtd-theme>=1.0.0",
+    "myst-parser>=2.0",
     # Extras needed for full test suite
     "click>=8.0",
     "pyyaml>=6.0",

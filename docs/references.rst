@@ -3,13 +3,9 @@ Method references
 
 Citations and assumptions for ts2net graph builders and validation fixtures.
 
-.. toctree::
-   :maxdepth: 1
-
-   methods/visibility
-   methods/inference
-   methods/recurrence
-   methods/causal_discovery
-   methods/validation
-
-Markdown quick reference: ``docs/method_references.md`` in the repository.
+- :doc:`methods/visibility`
+- :doc:`methods/inference`
+- :doc:`methods/recurrence`
+- :doc:`methods/transition`
+- :doc:`methods/causal_discovery`
+- :doc:`methods/validation`

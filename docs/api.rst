@@ -1,8 +1,9 @@
 API Reference
 =============
 
-Everything listed in :doc:`usage` can be imported from ``ts2net`` itself. The pages below
-document each name where it is defined.
+The public names can be imported from ``ts2net`` or from the module listed
+below. Start with :doc:`usage` if you want a worked example before the full
+signatures.
 
 Graph Builders
 --------------
@@ -67,6 +68,26 @@ Configuration
 Factory
 -------
 .. automodule:: ts2net.factory
+
+Dynamic analysis
+----------------
+.. automodule:: ts2net.dynamic
+
+Reports
+-------
+.. automodule:: ts2net.reports
+
+Scale and streaming
+-------------------
+.. automodule:: ts2net.scale
+
+State space
+-----------
+.. automodule:: ts2net.state
+
+Datasets
+--------
+.. automodule:: ts2net.datasets
 
 Spatial
 -------

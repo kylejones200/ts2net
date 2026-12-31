@@ -1,35 +1,21 @@
 Adoption Guides
 ===============
 
-Method selection, comparisons, and the examples gallery for v1.0.
+These pages help you choose a method, compare ts2net with nearby tools, and
+upgrade an existing install.
 
-Method chooser
---------------
+- :doc:`method_chooser` — start from the question, then the algorithm
+- :doc:`comparisons` — tsfresh, NetworkX, causal libraries and SINDy
+- :doc:`QUICK_REFERENCE` — the calls you will type most often
+- :doc:`API_STABILITY` — stable, experimental and deprecated names
+- :doc:`examples` — notebooks, recipes and gallery scripts
+- :doc:`equations` — sparse equations and convergent cross mapping
+- :doc:`migration` — what to recompute after 0.10 and 0.10.1
+- :doc:`changelog` — the full release notes
 
-See ``docs/method_chooser.md`` in the repository for a decision tree: visibility
-vs recurrence vs causal vs similarity graphs, and when to use
-``build_decision_package()``.
+A practical path through the repository examples:
 
-Comparisons
------------
-
-See ``docs/comparisons.md`` for ts2net vs NetworkX, tsfresh, matrix profile,
-and graph neural network libraries.
-
-API stability
--------------
-
-See ``docs/API_STABILITY.md`` for stable, experimental, and deprecated tiers.
-Programmatic lists live in ``ts2net.api_tiers``.
-
-Examples gallery
-----------------
-
-See ``examples/GALLERY.md`` for a copy-paste index of scripts and notebooks.
-Domain recipes live under ``examples/recipes/`` with matching ``.ipynb``
-notebooks.
-
-Migration
----------
-
-Upgrading from v0.9? See ``MIGRATION.md`` at the repository root.
+1. ``examples/quick_start.py``
+2. :doc:`method_chooser`
+3. ``examples/recipes/``
+4. ``build_decision_package()`` when you need a written summary

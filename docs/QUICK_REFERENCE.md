@@ -80,7 +80,7 @@ from ts2net.multivariate import ts_dist, net_knn
 
 X = np.random.randn(30, 1000)  # 30 series, 1000 points
 D = ts_dist(X, method='correlation', n_jobs=-1)
-G = net_knn(D, k=5)
+G, A = net_knn(D, k=5)
 ```
 
 ## Visualization

@@ -1,0 +1,13 @@
+.wy-nav-content {
+    max-width: 980px;
+}
+
+.wy-table-responsive table td,
+.wy-table-responsive table th {
+    white-space: normal;
+}
+
+img {
+    max-width: 100%;
+    height: auto;
+}

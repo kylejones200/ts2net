@@ -1,9 +1,17 @@
 Examples
 ========
 
-The `examples/` directory contains comprehensive examples demonstrating ts2net functionality.
+The repository examples are scripts and notebooks. The figures on this site
+come from those scripts. :doc:`energy` is the worked energy study;
+:doc:`visualization` describes the plotting functions.
 
-See also `GALLERY.md <https://github.com/kylejones200/ts2net/blob/main/examples/GALLERY.md>`_ for a curated index.
+.. image:: ../examples/images/ordinal_partition.png
+   :alt: An ordinal partition network drawn from a short series
+   :align: center
+
+.. image:: ../examples/images/recurrence_epsilon_sweep.png
+   :alt: Recurrence networks of one series at several distance thresholds
+   :align: center
 
 Notebooks
 ---------
@@ -11,12 +19,12 @@ Notebooks
 - `quick_start.ipynb <https://github.com/kylejones200/ts2net/blob/main/examples/quick_start.ipynb>`_
 - `unified_graphs_example.ipynb <https://github.com/kylejones200/ts2net/blob/main/examples/unified_graphs_example.ipynb>`_
 - `spain_meter_case_study.ipynb <https://github.com/kylejones200/ts2net/blob/main/examples/spain_meter_case_study.ipynb>`_
+- the curated index in `GALLERY.md <https://github.com/kylejones200/ts2net/blob/main/examples/GALLERY.md>`_
 
 Domain recipes
 --------------
 
-End-to-end workflows from data to decision. Each runs in under a minute on synthetic
-data.
+Each recipe runs in under a minute on synthetic data.
 
 .. code-block:: bash
 
@@ -41,83 +49,35 @@ data.
 Scripts
 -------
 
-Quick Start Example
--------------------
-
-Basic introduction with synthetic data:
-
 .. code-block:: bash
 
    python examples/quick_start.py
+   python examples/viz_gallery.py
+   python examples/energy_gallery.py
+   python examples/sindy_example.py
 
-Shows:
-- HVG (Horizontal Visibility Graph) construction
-- NetworkX conversion
-- Performance mode
-- Comparing different methods
+``quick_start.py`` builds the four graph families on synthetic data.
+``viz_gallery.py`` writes the plotting figures. ``energy_gallery.py`` writes
+the energy figures used in :doc:`energy`. ``sindy_example.py`` recovers a
+linear system; see :doc:`equations`.
 
-Real Economic Data Example
----------------------------
-
-Comprehensive example using real economic data from FRED (Federal Reserve Economic Data):
+The FRED example needs the examples extra:
 
 .. code-block:: bash
 
-   pip install pandas-datareader signalplot
+   pip install "ts2net[examples]"
    python examples/example_fred_data.py
 
-This example demonstrates:
-- Fetching correlated economic indicators (GDP, Unemployment Rate, CPI)
-- Univariate analysis with visibility graphs (HVG/NVG)
-- Proximity networks from sliding windows
-- Multivariate network construction
-- Recurrence and transition networks
-- Network visualization
+It fetches GDP, unemployment and CPI, builds visibility graphs, and draws a
+proximity network of sliding windows. Generated files go to
+``examples/images/``.
 
-Generated visualizations are saved to ``examples/images/``.
-
-Performance Benchmarks
-----------------------
-
-Compare Numba-accelerated vs. pure Python implementations:
+The Numba benchmark compares the fallback path with the compiled core:
 
 .. code-block:: bash
 
-   pip install numba
+   pip install "ts2net[speed]"
    python examples/benchmark_numba.py
 
-Benchmarks:
-- HVG performance
-- NVG performance
-- Recurrence network performance
-- Transition network performance
-
-Visualization Gallery
----------------------
-
-The `viz_gallery.py <https://github.com/kylejones200/ts2net/tree/main/examples/viz_gallery.py>`_ example demonstrates all five flagship visualization functions on the same dataset:
-
-1. **Time series with change points and window boundaries** - Shows the signal with detected change points and window edges
-2. **Degree profile across time** - Plots degree versus time index as a proxy for local complexity
-3. **Degree distribution as CCDF** - Complementary CDF on log scale for stable cross-zone comparison
-4. **Method comparison panel** - Three aligned dot plots comparing edge count, average degree, and density
-5. **Window level feature map** - Heatmap of window stats (mean degree, variance, etc.) for anomaly detection
-
-All visualization functions are available in the `ts2net.viz` module:
-
-.. code-block:: python
-
-   from ts2net.viz import (
-       plot_series_with_events,
-       plot_degree_profile,
-       plot_degree_ccdf,
-       plot_method_comparison,
-       plot_window_feature_map,
-       plot_hvg_small,
-       plot_recurrence_matrix,
-   )
-
-For more details, see the `examples/README.md <https://github.com/kylejones200/ts2net/tree/main/examples>`_ file.
-
-
-
+A fuller list is in
+`examples/README.md <https://github.com/kylejones200/ts2net/blob/main/examples/README.md>`_.

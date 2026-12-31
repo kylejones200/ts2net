@@ -465,7 +465,7 @@ builder.as_networkx()        # optional conversion
 
 ### Getting Help
 
-- [Full Documentation](https://ts2net.readthedocs.io)
+- [Full Documentation](https://ts2net.readthedocs.io) — usage, methods, tests and API
 - [Open an Issue](https://github.com/kylejones200/ts2net/issues)
 - [Examples](https://github.com/kylejones200/ts2net/tree/main/examples)
 

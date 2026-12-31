@@ -57,5 +57,5 @@ All first-class builders should:
 
 ## Release process
 
-See [CONTRIBUTING.md](../CONTRIBUTING.md#release-process). Each release updates
-[CHANGELOG.md](../CHANGELOG.md) and, for breaking changes, [MIGRATION.md](../MIGRATION.md).
+See [CONTRIBUTING.md](https://github.com/kylejones200/ts2net/blob/main/CONTRIBUTING.md#release-process).
+Each release updates the {doc}`changelog` and, for breaking changes, the {doc}`migration` guide.

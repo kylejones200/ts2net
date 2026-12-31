@@ -59,7 +59,7 @@ pip install 'ts2net[pipeline]'   # YAML CLI
 
 ### Results that change in v0.10
 
-Recompute anything stored from these. The [changelog](CHANGELOG.md) says why.
+Recompute anything stored from these. The [changelog](https://github.com/kylejones200/ts2net/blob/main/CHANGELOG.md) says why.
 
 | Used | What to do |
 | --- | --- |
@@ -138,6 +138,6 @@ before v2.0 as of v1.0.0-rc.
 
 ## Getting help
 
-- [ROADMAP.md](ROADMAP.md) — product direction
-- [docs/API_STABILITY.md](docs/API_STABILITY.md) — tier definitions
-- [CHANGELOG.md](CHANGELOG.md) — per-version notes
+- [ROADMAP.md](https://github.com/kylejones200/ts2net/blob/main/ROADMAP.md) — product direction
+- [API stability](https://ts2net.readthedocs.io/en/latest/API_STABILITY.html) — tier definitions
+- [Changelog](https://ts2net.readthedocs.io/en/latest/changelog.html) — per-version notes

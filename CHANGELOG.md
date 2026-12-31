@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- A full Read the Docs manual: usage, builders, windows, tests, panels, machine
+  learning, plotting, long series, workflows, equations, migration and the
+  changelog, with figures from the energy and plotting galleries.
+
 ## [0.10.1] - 2026-12-31
 
 ### Fixed

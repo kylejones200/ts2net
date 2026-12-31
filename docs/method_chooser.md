@@ -29,7 +29,7 @@ Multivariate panel?
 | Lagged drivers | PCMCI, Granger, transfer entropy | `run_causal_analysis(X)` |
 | Regime / drift | Rolling graphs | `run_dynamic_analysis(x)` |
 | Governing equations | SINDy | `fit_sindy(X, t)` |
-| Boss-ready summary | Reports | `build_graph_report(G)`, `build_decision_package(x)` |
+| Written summary | Reports | `build_graph_report(G)`, `build_decision_package(x)` |
 
 ## Backend selection
 
@@ -51,8 +51,9 @@ Multivariate panel?
 
 ## Domain recipes
 
-See [examples/recipes/README.md](../examples/recipes/README.md) for copy-paste industrial, energy, finance, observability, and healthcare workflows.
+See the [examples gallery](https://github.com/kylejones200/ts2net/blob/main/examples/GALLERY.md) for copy-paste industrial, energy, finance, observability, and healthcare workflows.
 
 ## Stability
 
-Stable APIs for v1.0 are listed in [API_STABILITY.md](API_STABILITY.md).
+Stable APIs for v1.0 are listed in [API stability](API_STABILITY.md). Fitted
+equations and convergent cross mapping are on the equations page of this site.

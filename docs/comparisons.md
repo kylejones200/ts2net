@@ -12,9 +12,10 @@ How ts2net relates to common tools — and when to combine them.
 | **matrix profile** | Motif/discord discovery | `similarity_network(..., method="matrix_profile")` |
 
 **Try the simple statistics first.** On turbofan engines, bearings and 3,822 energy
-series they did as well as graph features or better (see `methods/inference.rst` and
-`energy.rst`). Graph features matched them where order changes and values do not, as
-when noise turns to chaos.
+series they did as well as graph features or better. See
+[Inference on visibility graphs](methods/inference.rst) and
+[Energy data, worked through](energy.rst). Graph features matched them where order
+changes and values do not, as when noise turns to chaos.
 
 ## ts2net vs NetworkX
 
@@ -22,7 +23,7 @@ when noise turns to chaos.
 | - | -------- | ------ |
 | Role | General graph library | Time series → graph *construction* |
 | Input | Graph | Raw series |
-| Use together | Always | `builder.as_networkx()` then NetworkX algorithms |
+| Use together | Yes | `builder.as_networkx()` then NetworkX algorithms |
 
 ts2net builds the graph; NetworkX analyzes it.
 
@@ -67,7 +68,7 @@ network with a plain-language report, and those libraries for anything beyond it
 
 ## Adoption path
 
-1. `examples/quick_start.py` — 5 minutes
-2. `docs/method_chooser.md` — pick a method
-3. `examples/recipes/` — domain workflow
-4. `build_decision_package()` — evidence for stakeholders
+1. [Quick start script](https://github.com/kylejones200/ts2net/blob/main/examples/quick_start.py) — a first graph
+2. [Choose your method](method_chooser.md) — pick a method from the question
+3. [Domain recipes](https://github.com/kylejones200/ts2net/tree/main/examples/recipes) — industrial, energy, finance, observability, healthcare
+4. `build_decision_package()` — a written summary of the graph claim

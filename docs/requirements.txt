@@ -1,3 +1,4 @@
 # Used by Read the Docs, which installs ts2net itself beside these
 sphinx>=7.0
 sphinx-rtd-theme>=2.0
+myst-parser>=2.0
